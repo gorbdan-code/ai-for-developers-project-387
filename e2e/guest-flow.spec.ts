@@ -1,0 +1,216 @@
+import { expect, test, type APIRequestContext } from "@playwright/test";
+
+type MeetingType = {
+  id: string;
+  name: string;
+  description: string;
+  durationMinutes: number;
+};
+
+type Meeting = {
+  id: string;
+  meetingType: MeetingType;
+  startsAt: string;
+  guestName: string;
+  guestEmail: string;
+};
+
+const apiUrl = process.env.E2E_API_URL;
+if (!apiUrl) {
+  throw new Error("E2E_API_URL is required to run the browser scenario");
+}
+
+const WEEKDAYS = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
+const MONTHS_GENITIVE = [
+  "января",
+  "февраля",
+  "марта",
+  "апреля",
+  "мая",
+  "июня",
+  "июля",
+  "августа",
+  "сентября",
+  "октября",
+  "ноября",
+  "декабря",
+];
+
+function dayButtonLabel(date: string): string {
+  const [year, month, day] = date.split("-").map(Number);
+  const weekday = WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
+  return `${weekday}, ${day} ${MONTHS_GENITIVE[month - 1]}`;
+}
+
+function timeLabel(startsAt: string): string {
+  return startsAt.slice(11, 16);
+}
+
+async function createMeetingType(
+  request: APIRequestContext,
+  name: string,
+  durationMinutes: number,
+): Promise<MeetingType> {
+  const response = await request.post(`${apiUrl}/api/owner/meeting-types`, {
+    data: {
+      name,
+      description: `Описание типа ${name}`,
+      durationMinutes,
+    },
+  });
+  expect(response.status()).toBe(200);
+  return (await response.json()) as MeetingType;
+}
+
+test("guest books a meeting and sees slot conflict", async ({ page, request }) => {
+  // Prepare both meeting types through the real API routes.
+  const typeA = await createMeetingType(request, "Знакомство", 30);
+  const typeB = await createMeetingType(request, "Консультация", 15);
+
+  // The last day of the server booking window stays within the window and in the
+  // future even if the run crosses midnight, so the scenario does not depend on "now".
+  const daysResponse = await request.get(`${apiUrl}/api/days`);
+  expect(daysResponse.status()).toBe(200);
+  const days = (await daysResponse.json()) as string[];
+  expect(days).toHaveLength(14);
+  const day = days[days.length - 1];
+
+  const slotsResponse = await request.post(`${apiUrl}/api/slots`, {
+    data: { meetingTypeId: typeA.id, date: day },
+  });
+  expect(slotsResponse.status()).toBe(200);
+  const slots = (await slotsResponse.json()) as string[];
+  expect(slots.length).toBeGreaterThan(8);
+  const firstSlot = slots[0];
+  const competingSlot = slots[8];
+  const firstTime = timeLabel(firstSlot);
+  const competingTime = timeLabel(competingSlot);
+  const dayLabel = dayButtonLabel(day);
+  console.log(
+    `[e2e] prepared types ${typeA.id}/${typeB.id}, day=${day} (${dayLabel}), free slots ${firstTime} and ${competingTime}`,
+  );
+
+  await page.goto("/booking");
+  await expect(page.getByRole("heading", { name: "Запись на встречу" })).toBeVisible();
+
+  // Step 1: choose the first meeting type.
+  const cardA = page.getByRole("article", { name: "Знакомство" });
+  await expect(cardA).toBeVisible();
+  await cardA.getByRole("button", { name: "Выбрать" }).click();
+
+  // Step 2: wait for availability of all days and open the chosen day.
+  const dayButton = page.getByRole("button", { name: dayLabel });
+  await expect(dayButton).toBeEnabled();
+  await dayButton.click();
+
+  // Step 3: choose a free slot.
+  const firstSlotButton = page.getByRole("button", { name: firstTime, exact: true });
+  await expect(firstSlotButton).toBeEnabled();
+  await firstSlotButton.click();
+
+  // Step 4: fill the form and submit it.
+  await expect(page.getByText("Тип встречи: Знакомство")).toBeVisible();
+  await expect(page.getByText(`Время: ${firstTime}`)).toBeVisible();
+  await page.getByLabel("Имя").fill("Иван Петров");
+  await page.getByLabel("Email").fill("ivan@example.com");
+  await page.getByRole("button", { name: "Записаться", exact: true }).click();
+
+  // Step 5: booking result.
+  await expect(page.getByRole("heading", { name: "Вы записаны" })).toBeVisible();
+  await expect(page.getByText("Тип встречи: Знакомство")).toBeVisible();
+  await expect(page.getByText(`Время: ${firstTime}`)).toBeVisible();
+  await expect(page.getByText("Имя: Иван Петров")).toBeVisible();
+  await expect(page.getByText("Email: ivan@example.com")).toBeVisible();
+  console.log(`[e2e] UI shows "Вы записаны" for ${firstTime} on ${day}`);
+
+  const ownerMeetingsResponse = await request.get(`${apiUrl}/api/owner/meetings`);
+  expect(ownerMeetingsResponse.status()).toBe(200);
+  const ownerMeetings = (await ownerMeetingsResponse.json()) as Meeting[];
+  const bookedMeeting = ownerMeetings.find((meeting) => meeting.startsAt === firstSlot);
+  expect(bookedMeeting).toBeDefined();
+  expect(bookedMeeting?.meetingType.id).toBe(typeA.id);
+  expect(bookedMeeting?.guestName).toBe("Иван Петров");
+  expect(bookedMeeting?.guestEmail).toBe("ivan@example.com");
+  console.log(`[e2e] booking visible in GET /api/owner/meetings as ${bookedMeeting?.id}`);
+
+  // Start again with the other meeting type.
+  await page.getByRole("button", { name: "Записаться ещё раз" }).click();
+  const cardB = page.getByRole("article", { name: "Консультация" });
+  await expect(cardB).toBeVisible();
+  await cardB.getByRole("button", { name: "Выбрать" }).click();
+  await expect(dayButton).toBeEnabled();
+  await dayButton.click();
+
+  // The slot booked by the first type is not offered for the second type either.
+  const competingSlotButton = page.getByRole("button", {
+    name: competingTime,
+    exact: true,
+  });
+  await expect(competingSlotButton).toBeEnabled();
+  await expect(page.getByRole("button", { name: firstTime, exact: true })).toHaveCount(0);
+  const occupiedFirstSlot = page.getByRole("button", { name: `${firstTime} недоступно` });
+  await expect(occupiedFirstSlot).toBeVisible();
+  await expect(occupiedFirstSlot).toBeDisabled();
+  console.log(`[e2e] occupied start ${firstTime} is absent from the slot grid`);
+
+  // Open the form, then occupy the chosen slot through the real API with the other type.
+  await competingSlotButton.click();
+  await expect(page.getByText("Тип встречи: Консультация")).toBeVisible();
+  await page.getByLabel("Имя").fill("Пётр Смирнов");
+  await page.getByLabel("Email").fill("petr@example.com");
+
+  const competingResponse = await request.post(`${apiUrl}/api/meetings`, {
+    data: {
+      meetingTypeId: typeA.id,
+      startsAt: competingSlot,
+      guestName: "Анна Смирнова",
+      guestEmail: "anna@example.com",
+    },
+  });
+  expect(competingResponse.status()).toBe(200);
+  const competingMeeting = (await competingResponse.json()) as Meeting;
+  expect(competingMeeting.startsAt).toBe(competingSlot);
+  console.log(`[e2e] competing meeting ${competingMeeting.id} booked at ${competingSlot}`);
+
+  // Submitting the stale slot must reach the backend and return slot_taken.
+  const bookingResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/meetings") && response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Записаться", exact: true }).click();
+  const bookingResponse = await bookingResponsePromise;
+  expect(bookingResponse.status()).toBe(400);
+  const bookingError = (await bookingResponse.json()) as { code: string; message: string };
+  expect(bookingError.code).toBe("slot_taken");
+
+  await expect(page.getByRole("alert")).toContainText("Слот уже занят");
+  await expect(page.getByRole("button", { name: competingTime, exact: true })).toHaveCount(0);
+  const occupiedCompetingSlot = page.getByRole("button", {
+    name: `${competingTime} недоступно`,
+  });
+  await expect(occupiedCompetingSlot).toBeVisible();
+  await expect(occupiedCompetingSlot).toBeDisabled();
+  console.log(
+    `[e2e] stale booking rejected: HTTP ${bookingResponse.status()} code=${bookingError.code}, UI shows "Слот уже занят"`,
+  );
+
+  // A direct repeat for the occupied time with the other type also gets slot_taken.
+  const repeatResponse = await request.post(`${apiUrl}/api/meetings`, {
+    data: {
+      meetingTypeId: typeB.id,
+      startsAt: competingSlot,
+      guestName: "Пётр Смирнов",
+      guestEmail: "petr@example.com",
+    },
+  });
+  expect(repeatResponse.status()).toBe(400);
+  expect(((await repeatResponse.json()) as { code: string }).code).toBe("slot_taken");
+  console.log(`[e2e] direct repeat with another type rejected with slot_taken`);
+
+  const finalMeetingsResponse = await request.get(`${apiUrl}/api/owner/meetings`);
+  expect(finalMeetingsResponse.status()).toBe(200);
+  const finalMeetings = (await finalMeetingsResponse.json()) as Meeting[];
+  expect(finalMeetings).toHaveLength(2);
+  expect(finalMeetings.map((meeting) => meeting.startsAt)).toEqual([firstSlot, competingSlot]);
+  console.log(`[e2e] GET /api/owner/meetings contains ${finalMeetings.length} meetings`);
+});

@@ -1,0 +1,98 @@
+[tools]
+node = "24.24.0"
+pnpm = "12.29.0"
+hk = "2.17.0"
+arbitre = "3.1.0"
+shellcheck = "0.12.0"
+
+[tasks.install]
+description = "Install workspace dependencies from the committed lockfile"
+run = "pnpm install --frozen-lockfile"
+
+[tasks."gen:artifacts"]
+description = "Compile the TypeSpec contract and generate OpenAPI, zod and SDK artifacts"
+run = """
+set -eu
+pnpm --filter @call-calendar/backend exec tsp compile contract/main.tsp --warn-as-error
+pnpm exec oxfmt packages/backend/src/generated/zod/schemas.gen.ts
+pnpm --filter @call-calendar/frontend sdk:generate
+"""
+
+[tasks.gen]
+description = "Regenerate API contract artifacts (OpenAPI document, zod schemas and frontend SDK)"
+depends = ["install"]
+run = "mise run gen:artifacts"
+
+[tasks."check:generated"]
+description = "Fail when committed contract artifacts are stale or hand-edited"
+run = """
+set -eu
+snapshot="$(mktemp -d)"
+trap 'rm -rf "$snapshot"' EXIT
+cp packages/backend/openapi.json "$snapshot/openapi.json"
+mkdir -p "$snapshot/backend-generated" "$snapshot/frontend-generated"
+cp -R packages/backend/src/generated/. "$snapshot/backend-generated/"
+cp -R packages/frontend/src/api/generated/. "$snapshot/frontend-generated/"
+mise run gen:artifacts
+status=0
+if ! diff -ru "$snapshot/openapi.json" packages/backend/openapi.json; then
+  status=1
+  cp "$snapshot/openapi.json" packages/backend/openapi.json
+fi
+for pair in \
+  "backend-generated:packages/backend/src/generated" \
+  "frontend-generated:packages/frontend/src/api/generated"; do
+  saved="$snapshot/${pair%%:*}"
+  target="${pair#*:}"
+  if ! diff -ru "$saved" "$target"; then
+    status=1
+    rm -rf "$target"
+    cp -R "$saved" "$target"
+  fi
+done
+if [ "$status" -ne 0 ]; then
+  echo "Generated artifacts are stale or hand-edited. Run 'mise run gen' and commit the result." >&2
+  exit 1
+fi
+"""
+
+[tasks."test:e2e:unit"]
+description = "Unit-test the browser scenario runner helpers"
+run = "node --test e2e/artifacts.test.mjs"
+
+[tasks."test:e2e"]
+description = "Run the browser guest flow against the real backend on free ports"
+run = "node e2e/run.mjs"
+
+[tasks."check:workflows"]
+description = "Check GitHub Actions workflows with arbitre (correctness, security and policy rules)"
+run = "arbitre"
+
+[tasks.check]
+description = "Run workflow check, generated-code gate, lint, format, typecheck, tests, frontend build and browser e2e"
+depends = ["install"]
+run = """
+set -eu
+mise run check:workflows
+mise run check:generated
+pnpm exec oxlint .
+pnpm exec oxfmt --check .
+pnpm --filter @call-calendar/backend typecheck
+pnpm --filter @call-calendar/frontend typecheck
+pnpm --filter @call-calendar/backend test
+pnpm --filter @call-calendar/frontend test
+pnpm --filter @call-calendar/frontend build
+mise run test:e2e:unit
+mise run test:e2e
+"""
+
+[tasks.fix]
+description = "Apply safe auto-fixes of the linter and formatter only"
+depends = ["install"]
+run = """
+set -u
+status=0
+pnpm exec oxlint --fix . || status=1
+pnpm exec oxfmt . || status=1
+exit "$status"
+"""

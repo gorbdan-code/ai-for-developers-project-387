@@ -1,0 +1,10 @@
+{
+  "singleQuote": false,
+  "semi": true,
+  "printWidth": 100,
+  "ignorePatterns": [
+    "**/openapi.json",
+    "**/src/api/generated/**",
+    ".github/workflows/hexlet-check.yml"
+  ]
+}

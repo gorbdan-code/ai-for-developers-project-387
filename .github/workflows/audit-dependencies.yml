@@ -1,0 +1,160 @@
+name: Audit dependencies
+
+# Регулярный аудит зависимостей: OSV-Scanner читает lockfile, агент разбирает
+# отчёт и ведёт задачи. Расписание и запуск по запросу выполняют один и тот же
+# сценарий.
+on:
+  schedule:
+    - cron: "41 6 * * 3"
+  workflow_dispatch:
+
+permissions: {}
+
+# Один аудит в один момент: параллельные запуски создавали бы одинаковые задачи.
+concurrency:
+  group: audit-dependencies
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # Учётные данные не сохраняются: агент не коммитит и не пушит.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Версия сканера и контрольная сумма закреплены: аудит не должен менять
+      # поведение вместе с новым релизом.
+      - name: Install OSV-Scanner
+        env:
+          OSV_SCANNER_VERSION: "2.8.0"
+          OSV_SCANNER_SHA256: "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494"
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+          "$RUNNER_TEMP/osv-scanner" --version
+
+      # Отчёт и код завершения сохраняются всегда: по коду отличаются находка
+      # (1), чистый результат (0), ошибка сканера (127 и прочие) и отсутствие
+      # распознанных пакетов (128).
+      - name: Scan lockfile
+        id: scan
+        run: |
+          # Раннер запускает шаг с `bash -e`, поэтому errexit выключается явно:
+          # код 1 у сканера означает находки, а не сбой шага.
+          set +e
+          mkdir -p osv-audit
+          "$RUNNER_TEMP/osv-scanner" scan source --format=json --lockfile=pnpm-lock.yaml \
+            > osv-audit/osv-report.json 2> osv-audit/osv-scanner.log
+          code=$?
+          set -euo pipefail
+          echo "$code" > osv-audit/osv-exit-code.txt
+          case "$code" in
+            0) status=clean ;;
+            1) status=findings ;;
+            128) status=no-packages ;;
+            *) status=scanner-error ;;
+          esac
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          cat osv-audit/osv-scanner.log
+
+      - name: Upload scan artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: osv-scan
+          path: osv-audit/
+          if-no-files-found: error
+
+      # CLI агента — инструмент раннера, версия закреплена, кэш выключен, как в
+      # opencode.yml и opencode-review.yml.
+      - name: Install OpenCode
+        timeout-minutes: 3
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.14
+          install_args: opencode@2.6.6
+          cache: false
+
+      # Агент разбирает отчёт и при найденных уязвимостях: шаг не выполняется
+      # только там, где аудит не состоялся.
+      - name: Analyze report with OpenCode
+        if: steps.scan.outputs.status == 'clean' || steps.scan.outputs.status == 'findings'
+        env:
+          # Имя секрета зависит от провайдера в поле model.
+          MINIMAX_API_KEY: ${{ secrets.MINIMAX_API_KEY }}
+          # Задачи ведутся токеном задания: события от него не запускают
+          # воркфлоу, поэтому аудит не вызывает сам себя.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SCAN_STATUS: ${{ steps.scan.outputs.status }}
+          SCAN_EXIT_CODE: ${{ steps.scan.outputs.exit_code }}
+          # Правки запрещены, команды ограничены списком работы с задачами,
+          # субагенты и веб-инструменты запрещены, читать `.env` нельзя, вопрос
+          # задать некому. Вне репозитория агент не читает.
+          OPENCODE_CONFIG_CONTENT: '{"permissions":[{"action":"edit","resource":"*","effect":"deny"},{"action":"shell","resource":"*","effect":"deny"},{"action":"shell","resource":"gh issue list *","effect":"allow"},{"action":"shell","resource":"gh issue view *","effect":"allow"},{"action":"shell","resource":"gh issue create *","effect":"allow"},{"action":"shell","resource":"gh issue comment *","effect":"allow"},{"action":"shell","resource":"gh issue edit *","effect":"allow"},{"action":"shell","resource":"gh label list *","effect":"allow"},{"action":"subagent","resource":"*","effect":"deny"},{"action":"webfetch","resource":"*","effect":"deny"},{"action":"websearch","resource":"*","effect":"deny"},{"action":"read","resource":"*.env","effect":"deny"},{"action":"read","resource":"*.env.*","effect":"deny"},{"action":"external_directory","resource":"*","effect":"deny"},{"action":"question","resource":"*","effect":"deny"}],"mcp":{"servers":{"render":{"type":"remote","url":"https://mcp.render.com/mcp","oauth":false,"disabled":true}}}}'
+        run: |
+          set -euo pipefail
+          # Шаблон без подстановки переменных: значения подставляются после
+          # сборки файла, чтобы текст запроса не разбирался оболочкой.
+          prompt="$RUNNER_TEMP/audit-dependencies-prompt.md"
+          cat > "$prompt" <<'PROMPT'
+          You are the coding agent of the repository __REPOSITORY__, started by GitHub Actions on a schedule or on demand.
+          OSV-Scanner scanned the lockfile pnpm-lock.yaml. Do not modify, create or delete any file in the repository, do not add scanner exceptions and do not update dependencies.
+
+          Scan status: __STATUS__ (exit code __EXIT_CODE__). The scan report is the file osv-audit/osv-report.json and the scanner log is osv-audit/osv-scanner.log.
+          Exit code meaning: 0 — packages were scanned and no vulnerabilities were found; 1 — vulnerabilities were found; 127 — scanner error; 128 — no packages were recognized.
+
+          1. Read the report and list every vulnerability: package, version, id, aliases, summary and the fixed version when the report has it.
+          2. Search existing issues first with `gh issue list --state all --search ...`. Reuse the matching issue when one exists.
+          3. Create an issue only for a problem that has no existing issue. The issue states the concrete problem, the proposed action and the link to this run: __RUN_URL__.
+          4. Do not create a duplicate issue and do not repeat an unchanged comment. Post a comment only when there is new information or the required action changed.
+          5. Do not add OSV-Scanner exceptions and do not update dependencies: propose the decision to a human.
+          6. When the scan found nothing, create no issue and state explicitly that no vulnerabilities were found.
+          7. Run every gh command as a single command without pipes, redirection or command substitution.
+
+          Return the full report as Markdown: scan status and exit code, the findings, and the decision for every finding (issue created, existing issue reused, or skipped with the reason).
+          PROMPT
+          sed -i \
+            -e "s|__REPOSITORY__|$GITHUB_REPOSITORY|g" \
+            -e "s|__STATUS__|$SCAN_STATUS|g" \
+            -e "s|__EXIT_CODE__|$SCAN_EXIT_CODE|g" \
+            -e "s|__RUN_URL__|$RUN_URL|g" \
+            "$prompt"
+          timeout -k 10s 600s mise exec opencode@2.6.6 -- opencode run --standalone --auto --archived --print-logs --log-level info --model minimax/MiniMax-M4 --format json \
+            "$(cat "$prompt")" \
+            < /dev/null | tee "$RUNNER_TEMP/audit-dependencies.jsonl"
+          # В файл попадают все текстовые части последнего сообщения: одна
+          # последняя часть может оказаться короткой подписью и потерять отчёт.
+          jq -Rn '[inputs | fromjson? | select(.type == "text")] | reduce .[] as $event ({ id: null, text: [] }; if $event.part.messageID == .id then .text += [$event.part.text] else { id: $event.part.messageID, text: [$event.part.text] } end) | .text | join("\n")' \
+            "$RUNNER_TEMP/audit-dependencies.jsonl" > "$RUNNER_TEMP/audit-dependencies.md"
+          test -s "$RUNNER_TEMP/audit-dependencies.md"
+
+      # Отчёт уходит артефактом и в коммиты не попадает.
+      - name: Upload audit report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: audit-dependencies-report
+          path: |
+            ${{ runner.temp }}/audit-dependencies.md
+            ${{ runner.temp }}/audit-dependencies.jsonl
+          if-no-files-found: warn
+
+      # Ошибка сканера и отсутствие распознанных пакетов не выдаются за
+      # успешный аудит: отчёты уже сохранены, задание падает с объяснением.
+      - name: Fail when the audit did not happen
+        if: steps.scan.outputs.status != 'clean' && steps.scan.outputs.status != 'findings'
+        run: |
+          echo "OSV-Scanner завершился с кодом ${{ steps.scan.outputs.exit_code }}: аудит не состоялся, уязвимостей нет не доказано" >&2
+          exit 1

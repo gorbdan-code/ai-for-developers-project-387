@@ -1,0 +1,21 @@
+# Dependencies (live in container volumes, never on the host)
+node_modules/
+
+# Build output and caches
+dist/
+build/
+coverage/
+*.tsbuildinfo
+.vite/
+.pnpm-store/
+
+# Local toolchain overrides
+.mise.local.toml
+.mise.*.local.toml
+mise.local.toml
+
+# Local page snapshots
+*.mhtml
+
+# OS noise
+.DS_Store

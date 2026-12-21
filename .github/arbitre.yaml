@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/arbitre/main/schema/arbitre-config.json
+# Профиль default: корректность, безопасность и политика запуска.
+profile: default
+
+# Секреты репозитория: arbitre сообщает об имени, которого нет в списке.
+config-secrets:
+  - AGENT_GITHUB_TOKEN
+  - HEXLET_ID
+  - MINIMAX_API_KEY
+
+ignores:
+  # Триггер issue_comment нужен агенту: событие приходит от комментатора, а
+  # задание выполняется в контексте default-ветки с секретами и правом записи
+  # в issues и pull requests. Круг вызывающих ограничен условием if задания:
+  # не бот, только OWNER, COLLABORATOR и MEMBER, только команда /oc или
+  # /opencode в начале комментария или после пробела. Текст комментария
+  # передаётся через env, а не подстановкой в run; код PR не запускается.
+  - rule: dangerous-triggers
+    file: .github/workflows/opencode.yml
+    reason: >-
+      Комментатора ограничивает условие if задания (роль в репозитории и
+      команда /oc или /opencode), внешние значения передаются через env.
+    expires: "2027-06-30"

@@ -1,0 +1,504 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Call Calendar API",
+    "version": "1.0.0",
+    "description": "API of the Call Calendar service: a guest without registration picks a meeting type and a free slot and books a meeting with the single calendar owner.\n\nTime zone. The schedule, the slot grid, the booking window and \"now\" are all Europe/Moscow. The offset on the wire is always `+03:00`; the contract has no time zone field or parameter.\n\nThe owner is not authenticated. Operations under `/owner` are unprotected: anyone who knows the URL can create a meeting type and read the upcoming meetings with guest names and emails. Authentication is not part of the scenario; the contract changes when it appears.\n\nErrors. Every business error is status 400 with an `ApiError` body; `code` tells the situations apart. An unknown route or method under `/api` is 404 `not_found`, an unexpected failure is 5xx `internal_error`; the body is the same `ApiError` model in both cases."
+  },
+  "tags": [],
+  "paths": {
+    "/days": {
+      "get": {
+        "operationId": "listBookingDays",
+        "summary": "Booking window days",
+        "description": "14 calendar days starting today in Europe/Moscow, ascending. Independent of the meeting type.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MoscowDate"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Liveness check",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/meeting-types": {
+      "get": {
+        "operationId": "listMeetingTypes",
+        "summary": "List meeting types",
+        "description": "All meeting types in creation order. The same list for the guest and the owner.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MeetingType"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/meetings": {
+      "post": {
+        "operationId": "createMeeting",
+        "summary": "Book a meeting",
+        "description": "Creates a meeting in the owner's schedule. The occupancy check and the insert are atomic.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Meeting"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body of every error, application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMeetingRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/owner/meeting-types": {
+      "post": {
+        "operationId": "createMeetingType",
+        "summary": "Create a meeting type",
+        "description": "Owner operation. The `name` + `durationMinutes` pair is unique.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingType"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body of every error, application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMeetingTypeRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/owner/meetings": {
+      "get": {
+        "operationId": "listUpcomingMeetings",
+        "summary": "List upcoming meetings",
+        "description": "Owner operation. Meetings that have not started yet, by ascending `startsAt`.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Meeting"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/slots": {
+      "post": {
+        "operationId": "listFreeSlots",
+        "summary": "Free slots for a day",
+        "description": "Starts of the free slots for the meeting type on the day, ascending. The list reflects the moment of the request.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MoscowDateTime"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body of every error, application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListFreeSlotsRequest"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode",
+            "description": "Error code"
+          },
+          "message": {
+            "type": "string",
+            "description": "Human-readable Russian text shown to the user; unstable"
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ErrorDetail"
+            },
+            "description": "Only for validation_error: all schema violations found, order not guaranteed"
+          }
+        },
+        "unevaluatedProperties": {
+          "not": {}
+        },
+        "description": "Body of every error, application/json"
+      },
+      "CreateMeetingRequest": {
+        "type": "object",
+        "required": [
+          "meetingTypeId",
+          "startsAt",
+          "guestName",
+          "guestEmail"
+        ],
+        "properties": {
+          "meetingTypeId": {
+            "$ref": "#/components/schemas/Uuid",
+            "description": "Meeting type identifier"
+          },
+          "startsAt": {
+            "$ref": "#/components/schemas/MoscowDateTime",
+            "description": "Slot start"
+          },
+          "guestName": {
+            "$ref": "#/components/schemas/GuestName"
+          },
+          "guestEmail": {
+            "$ref": "#/components/schemas/GuestEmail"
+          }
+        },
+        "unevaluatedProperties": {
+          "not": {}
+        },
+        "description": "Request to book a meeting"
+      },
+      "CreateMeetingTypeRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "durationMinutes"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/MeetingTypeName"
+          },
+          "description": {
+            "$ref": "#/components/schemas/MeetingTypeDescription"
+          },
+          "durationMinutes": {
+            "$ref": "#/components/schemas/DurationMinutes"
+          }
+        },
+        "unevaluatedProperties": {
+          "not": {}
+        },
+        "description": "Request to create a meeting type"
+      },
+      "DurationMinutes": {
+        "type": "integer",
+        "format": "int32",
+        "minimum": 15,
+        "maximum": 540,
+        "multipleOf": 15,
+        "description": "Duration in minutes: 15..540, multiple of 15"
+      },
+      "ErrorCode": {
+        "type": "string",
+        "enum": [
+          "validation_error",
+          "meeting_type_not_found",
+          "meeting_type_already_exists",
+          "slot_not_on_grid",
+          "slot_outside_schedule",
+          "slot_in_past",
+          "slot_outside_window",
+          "slot_taken",
+          "not_found",
+          "internal_error"
+        ],
+        "description": "Machine-readable error code. The list is closed: the backend never returns a code outside it"
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "required": [
+          "field",
+          "message"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "Body property name as in the contract"
+          },
+          "message": {
+            "type": "string",
+            "description": "Human-readable Russian text shown to the user; unstable"
+          }
+        },
+        "unevaluatedProperties": {
+          "not": {}
+        },
+        "description": "One request schema violation"
+      },
+      "GuestEmail": {
+        "type": "string",
+        "maxLength": 254,
+        "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.(?:[A-Za-z]{2,}|xn--[A-Za-z0-9]+)$",
+        "description": "Guest email: ASCII, up to 254 characters"
+      },
+      "GuestName": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "pattern": "^\\S([\\s\\S]*\\S)?$",
+        "description": "Guest name: 1..100 characters, no leading or trailing whitespace"
+      },
+      "HealthResponse": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ],
+            "description": "Always `ok`"
+          }
+        },
+        "unevaluatedProperties": {
+          "not": {}
+        },
+        "description": "Liveness response"
+      },
+      "ListFreeSlotsRequest": {
+        "type": "object",
+        "required": [
+          "meetingTypeId",
+          "date"
+        ],
+        "properties": {
+          "meetingTypeId": {
+            "$ref": "#/components/schemas/Uuid",
+            "description": "Meeting type identifier; defines the slot duration"
+          },
+          "date": {
+            "$ref": "#/components/schemas/MoscowDate",
+            "description": "Day to list free slots for"
+          }
+        },
+        "unevaluatedProperties": {
+          "not": {}
+        },
+        "description": "Request for the free slots of a day"
+      },
+      "Meeting": {
+        "type": "object",
+        "required": [
+          "id",
+          "meetingType",
+          "startsAt",
+          "guestName",
+          "guestEmail"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Uuid",
+            "description": "Identifier, assigned by the server"
+          },
+          "meetingType": {
+            "$ref": "#/components/schemas/MeetingType",
+            "description": "Meeting type chosen by the guest"
+          },
+          "startsAt": {
+            "$ref": "#/components/schemas/MoscowDateTime",
+            "description": "Meeting start"
+          },
+          "guestName": {
+            "$ref": "#/components/schemas/GuestName"
+          },
+          "guestEmail": {
+            "$ref": "#/components/schemas/GuestEmail"
+          }
+        },
+        "unevaluatedProperties": {
+          "not": {}
+        },
+        "description": "Meeting: booked time in the owner's schedule"
+      },
+      "MeetingType": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "durationMinutes"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Uuid",
+            "description": "Identifier, assigned by the server"
+          },
+          "name": {
+            "$ref": "#/components/schemas/MeetingTypeName"
+          },
+          "description": {
+            "$ref": "#/components/schemas/MeetingTypeDescription"
+          },
+          "durationMinutes": {
+            "$ref": "#/components/schemas/DurationMinutes"
+          }
+        },
+        "unevaluatedProperties": {
+          "not": {}
+        },
+        "description": "Meeting type: a template created by the owner"
+      },
+      "MeetingTypeDescription": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000,
+        "pattern": "^\\S([\\s\\S]*\\S)?$",
+        "description": "Meeting type description: 1..1000 characters, no leading or trailing whitespace"
+      },
+      "MeetingTypeName": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "pattern": "^\\S([\\s\\S]*\\S)?$",
+        "description": "Meeting type name: 1..100 characters, no leading or trailing whitespace"
+      },
+      "MoscowDate": {
+        "type": "string",
+        "format": "date",
+        "description": "Calendar day in Europe/Moscow: YYYY-MM-DD"
+      },
+      "MoscowDateTime": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:00\\+03:00$",
+        "format": "date-time",
+        "description": "Start instant in Europe/Moscow: YYYY-MM-DDTHH:mm:00+03:00"
+      },
+      "Uuid": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "format": "uuid",
+        "description": "UUID v4 in lowercase canonical form"
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "/api",
+      "description": "Application server",
+      "variables": {}
+    }
+  ]
+}

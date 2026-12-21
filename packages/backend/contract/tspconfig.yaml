@@ -1,0 +1,13 @@
+emit:
+  - "@typespec/openapi3"
+  - "typespec-http-zod"
+options:
+  "@typespec/openapi3":
+    emitter-output-dir: "{project-root}/.."
+    output-file: openapi.json
+    file-type: json
+    openapi-versions: ["3.1.0"]
+    seal-object-schemas: true
+  typespec-http-zod:
+    emitter-output-dir: "{project-root}/../src/generated/zod"
+    seal-object-schemas: true

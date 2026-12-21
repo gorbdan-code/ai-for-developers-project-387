@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DC=(docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml")
+
+usage() {
+  cat <<'EOF'
+Usage: bin/dev <command> [args...]
+
+Commands:
+  up                  Build the dev image, install dependencies, start services and wait for healthchecks
+  down                Stop and remove services (named volumes are kept)
+  logs [service...]   Follow service logs
+  ps                  Show service status
+  shell [service]     Open a shell in a running service container (default: dev)
+  exec <cmd...>       Run a command in the running dev container
+  run <cmd...>        Run a one-off command in a fresh dev container
+  install             Run mise install task (dependencies from lockfile)
+  check               Run mise check task (ticket 04)
+  fix                 Run mise fix task (ticket 04)
+  gen                 Run mise gen task (ticket 04)
+  hook <name> [args]  Run an installed git hook through hk in the container
+  help                Show this help
+EOF
+}
+
+die() {
+  echo "dev: $*" >&2
+  exit 1
+}
+
+# Docker creates empty mountpoint dirs for the named node_modules volumes on
+# the host bind mount. Remove only empty dirs so real dependencies are never
+# deleted.
+cleanup_node_modules() {
+  for dir in \
+    "$ROOT/node_modules" \
+    "$ROOT/packages/backend/node_modules" \
+    "$ROOT/packages/frontend/node_modules"; do
+    # Docker Desktop can briefly refuse rmdir while a one-off container is
+    # torn down; retry only while the directory is empty.
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      [ -d "$dir" ] || break
+      rmdir "$dir" 2>/dev/null && break
+      [ -z "$(ls -A "$dir" 2>/dev/null)" ] || break
+      sleep 0.05
+    done
+  done
+}
+
+# Run a command in the dev container. The first argument is the TTY flag for
+# docker compose exec/run (-T or empty); the second is 1 to use exec in the
+# running dev container when available, 0 to always start a one-off container.
+# Both flag arguments are consumed here, not passed to the command.
+run_dev() {
+  local tty_flag="$1" use_exec="$2" status=0
+  shift 2
+  if [ "$use_exec" = 1 ] && "${DC[@]}" ps --status running --services 2>/dev/null | grep -qx "dev"; then
+    if [ -n "$tty_flag" ]; then
+      "${DC[@]}" exec "$tty_flag" dev "$@" || status=$?
+    else
+      "${DC[@]}" exec dev "$@" || status=$?
+    fi
+  else
+    if [ -n "$tty_flag" ]; then
+      "${DC[@]}" run --rm "$tty_flag" dev "$@" || status=$?
+    else
+      "${DC[@]}" run --rm dev "$@" || status=$?
+    fi
+    cleanup_node_modules
+  fi
+  return "$status"
+}
+
+# Quick task commands run non-interactively and fall back to run --rm too.
+run_task() {
+  run_dev -T 1 mise run "$1"
+}
+
+run_hook() {
+  local hook="${1:-}"
+  [ $# -gt 0 ] && shift
+  case "$hook" in
+    pre-commit | commit-msg | pre-push) ;;
+    *) die "unknown hook: ${hook:-<empty>}" ;;
+  esac
+  if [ ! -d "$ROOT/.git" ]; then
+    die "cannot run the '$hook' hook from a linked worktree: git works in the container only in a normal clone, because .git here is a file pointing at a host path the container cannot see. Use the main clone or a separate clone."
+  fi
+  run_dev -T 1 hk run "$hook" "$@"
+}
+
+cmd="${1:-help}"
+[ $# -gt 0 ] && shift
+
+case "$cmd" in
+  up)
+    "${DC[@]}" build
+    "${DC[@]}" run --rm -T dev mise run install
+    "${DC[@]}" up -d --wait
+    ;;
+  down)
+    "${DC[@]}" down --remove-orphans
+    cleanup_node_modules
+    ;;
+  logs)
+    "${DC[@]}" logs -f "$@"
+    ;;
+  ps | status)
+    "${DC[@]}" ps "$@"
+    ;;
+  shell)
+    service="${1:-dev}"
+    [ $# -gt 0 ] && shift
+    "${DC[@]}" exec "$service" bash -l "$@"
+    ;;
+  exec)
+    if [ "${1:-}" = "--" ]; then shift; fi
+    [ $# -gt 0 ] || die "exec requires a command"
+    "${DC[@]}" exec dev "$@"
+    ;;
+  run)
+    if [ "${1:-}" = "--" ]; then shift; fi
+    [ $# -gt 0 ] || die "run requires a command"
+    status=0
+    run_dev "" 0 "$@" || status=$?
+    exit "$status"
+    ;;
+  install | check | fix | gen)
+    run_task "$cmd"
+    ;;
+  hook)
+    run_hook "$@"
+    ;;
+  help | -h | --help)
+    usage
+    ;;
+  *)
+    usage >&2
+    die "unknown command: $cmd"
+    ;;
+esac

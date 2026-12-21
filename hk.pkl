@@ -1,0 +1,93 @@
+amends "hk:/Config.pkl"
+
+local stagedLint = new Step {
+  glob = List(
+    "**/*.js",
+    "**/*.mjs",
+    "**/*.cjs",
+    "**/*.ts",
+    "**/*.mts",
+    "**/*.cts",
+    "**/*.jsx",
+    "**/*.tsx",
+    "**/*.vue",
+    "**/*.svelte",
+    "**/*.astro"
+  )
+  exclude = List(
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/coverage/**",
+    "**/src/api/generated/**",
+    ".github/workflows/hexlet-check.yml"
+  )
+  check = "pnpm exec oxlint {{files}}"
+}
+
+local stagedFormat = new Step {
+  glob = List(
+    "**/*.js",
+    "**/*.mjs",
+    "**/*.cjs",
+    "**/*.ts",
+    "**/*.mts",
+    "**/*.cts",
+    "**/*.jsx",
+    "**/*.tsx",
+    "**/*.mdx",
+    "**/*.vue",
+    "**/*.json",
+    "**/*.jsonc",
+    "**/*.json5",
+    "**/*.yaml",
+    "**/*.yml",
+    "**/*.toml",
+    "**/*.md",
+    "**/*.markdown",
+    "**/*.html",
+    "**/*.htm",
+    "**/*.css",
+    "**/*.scss",
+    "**/*.less",
+    "**/*.graphql",
+    "**/*.gql",
+    "**/*.handlebars",
+    "**/*.hbs"
+  )
+  exclude = List(
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/coverage/**",
+    "**/openapi.json",
+    "**/src/api/generated/**",
+    ".github/workflows/hexlet-check.yml"
+  )
+  check = "pnpm exec oxfmt --check --no-error-on-unmatched-pattern {{files}}"
+}
+
+hooks {
+  ["pre-commit"] {
+    fix = false
+    stash = "none"
+    steps {
+      ["oxlint"] = stagedLint
+      ["oxfmt"] = stagedFormat
+    }
+  }
+  ["commit-msg"] {
+    fix = false
+    steps {
+      ["commitlint"] {
+        check = "pnpm exec commitlint --edit {{ commit_msg_file }}"
+      }
+    }
+  }
+  ["pre-push"] {
+    fix = false
+    steps {
+      ["check"] {
+        check = "mise run check"
+      }
+    }
+  }
+}

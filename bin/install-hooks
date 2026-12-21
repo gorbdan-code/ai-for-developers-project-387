@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+if [ ! -d "$ROOT/.git" ]; then
+  echo "install-hooks: refusing to install from a linked worktree or submodule: $ROOT/.git is not a directory." >&2
+  echo "install-hooks: the hooks directory is shared by every worktree, but the container cannot see git in a linked worktree; run this script from the main clone." >&2
+  exit 1
+fi
+
+hooks_dir="$(git rev-parse --git-path hooks)"
+case "$hooks_dir" in
+  /*) ;;
+  *) hooks_dir="$ROOT/$hooks_dir" ;;
+esac
+mkdir -p "$hooks_dir"
+
+marker="# call-calendar git hook shim (managed by bin/install-hooks)"
+
+install_hook() {
+  local name="$1"
+  local target="$hooks_dir/$name"
+  local backup="$target.backup"
+  local tmp
+  tmp="$(mktemp "$hooks_dir/.$name.XXXXXX")"
+  cat >"$tmp" <<EOF
+#!/bin/sh
+$marker
+set -eu
+root="\$(git rev-parse --show-toplevel 2>/dev/null)" || {
+  echo "call-calendar hook: not inside a git work tree" >&2
+  exit 1
+}
+exec "\$root/bin/dev" hook $name "\$@"
+EOF
+  chmod 0755 "$tmp"
+
+  if [ -d "$target" ] && [ ! -L "$target" ]; then
+    rm -f "$tmp"
+    echo "install-hooks: refusing to overwrite directory $target" >&2
+    exit 1
+  fi
+
+  if [ -L "$target" ] || [ -e "$target" ]; then
+    if [ -f "$target" ] && grep -qF "$marker" "$target"; then
+      if cmp -s "$tmp" "$target"; then
+        rm -f "$tmp"
+        echo "install-hooks: $name already up to date"
+        return 0
+      fi
+      mv -f "$tmp" "$target"
+      echo "install-hooks: updated $name"
+      return 0
+    fi
+    if [ -e "$backup" ] || [ -L "$backup" ]; then
+      rm -f "$tmp"
+      echo "install-hooks: refusing to replace $target: an unrelated hook exists and its backup $backup also exists." >&2
+      echo "install-hooks: inspect or remove $target and/or $backup, then rerun." >&2
+      exit 1
+    fi
+    mv "$target" "$backup"
+    echo "install-hooks: existing unrelated $name moved to $backup"
+  fi
+
+  mv -f "$tmp" "$target"
+  echo "install-hooks: installed $name -> $target"
+}
+
+for hook in pre-commit commit-msg pre-push; do
+  install_hook "$hook"
+done
+
+echo "install-hooks: done. Hooks call hk inside the dev container; run ./bin/dev up (or ./bin/dev install) before the first hook."
