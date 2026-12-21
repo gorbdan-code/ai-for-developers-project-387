@@ -12,7 +12,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  # Имя задания уникально: в защите ветки main обязательные проверки
+  # различаются по имени задания, а `check` есть и у pr-check.yml.
+  ci-check:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
