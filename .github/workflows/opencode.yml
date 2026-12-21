@@ -108,7 +108,6 @@ jobs:
       # Ветку и PR агент отправляет токеном из AGENT_GITHUB_TOKEN, поэтому на
       # его PR запускаются CI и авторевью.
       - name: Checkout repository
-        id: checkout
         if: steps.budget.outputs.allow == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,7 +117,6 @@ jobs:
       # скиллов. Версия закреплена, чтобы установка скиллов не менялась вместе
       # с Node на образе раннера.
       - name: Set up Node
-        id: node
         if: steps.budget.outputs.allow == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -128,7 +126,6 @@ jobs:
       # закреплена, кэш выключен: триггер issue_comment запускает код из
       # комментария, и кэш такого задания не должен попадать в другие запуски.
       - name: Install OpenCode
-        id: opencode
         if: steps.budget.outputs.allow == 'true'
         timeout-minutes: 3
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -142,7 +139,6 @@ jobs:
       # ~/.agents/skills, откуда OpenCode загружает их по имени. Закреплены и
       # версия CLI скиллов, и коммит источника — тот же, что стоит локально.
       - name: Install skills
-        id: skills
         if: steps.budget.outputs.allow == 'true'
         timeout-minutes: 3
         env:
@@ -156,7 +152,6 @@ jobs:
           done
 
       - name: Configure git author
-        id: git-author
         if: steps.budget.outputs.allow == 'true'
         run: |
           git config --global user.name "opencode-agent"
@@ -236,9 +231,16 @@ jobs:
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           echo "Код завершения агента: $code"
 
+      # Прямой признак отмены задания: `cancelled()` доступен только в условии
+      # шага, поэтому признак пишет отдельный шаг, а отчёт его читает.
+      - name: Detect cancellation
+        id: cancelled-flag
+        if: cancelled()
+        run: echo "cancelled=true" >> "$GITHUB_OUTPUT"
+
       # Итог публикует шаг без модели: у него нет ни ключа модели, ни токена
       # агента. Причина — limit_exhausted, timeout, infra, agent_failed или
-      # cancelled (запуск остановлен человеком либо тайм-аутом задания); при
+      # cancelled (задание отменено человеком либо прерван шаг агента); при
       # неопределённой причине её проверяют по логам прогона.
       - name: Publish run report
         if: always()
@@ -250,12 +252,7 @@ jobs:
           BUDGET_REASON: ${{ steps.budget.outputs.reason }}
           PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
           AGENT_OUTCOME: ${{ steps.agent.outcome }}
-          BUDGET_OUTCOME: ${{ steps.budget.outcome }}
-          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
-          NODE_OUTCOME: ${{ steps.node.outcome }}
-          OPENCODE_OUTCOME: ${{ steps.opencode.outcome }}
-          SKILLS_OUTCOME: ${{ steps.skills.outcome }}
-          GIT_AUTHOR_OUTCOME: ${{ steps.git-author.outcome }}
+          CANCELLED_FLAG: ${{ steps.cancelled-flag.outputs.cancelled }}
           AGENT_EXIT: ${{ steps.agent.outputs.exit_code }}
           DEFAULT_SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -263,20 +260,12 @@ jobs:
         run: |
           set -uo pipefail
           reason=""
-          # Отменённый шаг не дописывает код завершения, а шаги до агента при
-          # отмене остаются пропущенными: без этой проверки остановленный
-          # человеком запуск выглядел бы ошибкой подготовки или агента.
-          cancelled="false"
-          for outcome in "$BUDGET_OUTCOME" "$CHECKOUT_OUTCOME" "$NODE_OUTCOME" \
-            "$OPENCODE_OUTCOME" "$SKILLS_OUTCOME" "$GIT_AUTHOR_OUTCOME" \
-            "$PREPARE_OUTCOME" "$AGENT_OUTCOME"; do
-            if [ "$outcome" = "cancelled" ]; then
-              cancelled="true"
-            fi
-          done
+          # Отменённое задание помечает отдельный шаг: исходы шагов при отмене
+          # неоднозначны (пропущенные шаги не отличить от не запущенных), а
+          # тайм-аут шага подготовки не должен выглядеть как решение человека.
           if [ "$ALLOW" = "false" ]; then
             reason="$BUDGET_REASON"
-          elif [ "$cancelled" = "true" ]; then
+          elif [ "$CANCELLED_FLAG" = "true" ] || [ "$AGENT_OUTCOME" = "cancelled" ]; then
             reason="cancelled"
           elif [ "$PREPARE_OUTCOME" != "success" ]; then
             reason="infra"
