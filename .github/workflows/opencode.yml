@@ -243,7 +243,6 @@ jobs:
           PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
           AGENT_OUTCOME: ${{ steps.agent.outcome }}
           AGENT_EXIT: ${{ steps.agent.outputs.exit_code }}
-          CANCELLED: ${{ cancelled() }}
           DEFAULT_SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -254,7 +253,7 @@ jobs:
             reason="$BUDGET_REASON"
           elif [ "$PREPARE_OUTCOME" != "success" ]; then
             reason="infra"
-          elif [ "$AGENT_OUTCOME" = "cancelled" ] || [ "$CANCELLED" = "true" ]; then
+          elif [ "$AGENT_OUTCOME" = "cancelled" ]; then
             # Отменённый шаг не дописывает код завершения: без этой ветки
             # остановленный человеком запуск выглядел бы ошибкой агента.
             reason="cancelled"
