@@ -33,8 +33,9 @@ jobs:
       contains(github.event.comment.body, ' /opencode') ||
       startsWith(github.event.comment.body, '/opencode'))
     runs-on: ubuntu-latest
-    # Запас после шага агента: шаг публикации причины работает и тогда, когда
-    # агент остановлен по тайм-ауту.
+    # Запас после шага агента: шаг публикации причины должен успеть
+    # отработать, когда шаг агента остановлен по своему тайм-ауту. При
+    # тайм-ауте самого задания отчёт может не выполниться — это не гарантируется.
     timeout-minutes: 20
     permissions:
       contents: read
@@ -107,6 +108,7 @@ jobs:
       # Ветку и PR агент отправляет токеном из AGENT_GITHUB_TOKEN, поэтому на
       # его PR запускаются CI и авторевью.
       - name: Checkout repository
+        id: checkout
         if: steps.budget.outputs.allow == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,6 +118,7 @@ jobs:
       # скиллов. Версия закреплена, чтобы установка скиллов не менялась вместе
       # с Node на образе раннера.
       - name: Set up Node
+        id: node
         if: steps.budget.outputs.allow == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -125,6 +128,7 @@ jobs:
       # закреплена, кэш выключен: триггер issue_comment запускает код из
       # комментария, и кэш такого задания не должен попадать в другие запуски.
       - name: Install OpenCode
+        id: opencode
         if: steps.budget.outputs.allow == 'true'
         timeout-minutes: 3
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -138,6 +142,7 @@ jobs:
       # ~/.agents/skills, откуда OpenCode загружает их по имени. Закреплены и
       # версия CLI скиллов, и коммит источника — тот же, что стоит локально.
       - name: Install skills
+        id: skills
         if: steps.budget.outputs.allow == 'true'
         timeout-minutes: 3
         env:
@@ -151,6 +156,7 @@ jobs:
           done
 
       - name: Configure git author
+        id: git-author
         if: steps.budget.outputs.allow == 'true'
         run: |
           git config --global user.name "opencode-agent"
@@ -195,8 +201,10 @@ jobs:
           # На раннере некому ответить на вопрос агента, а Render MCP без ключа
           # только мешает: ключ лежит в файле вне репозитория. Счётчик предела
           # запусков лежит в истории запусков, поэтому удаление прогонов и
-          # артефактов запрещено правилами: это второй слой, основная защита —
-          # отсутствие у токена агента права на запись в Actions.
+          # артефактов запрещено правилами. Это второй слой и он не полный:
+          # правила не закрывают субагентов, скрипты и другие инструменты.
+          # Основная защита — отсутствие у токена агента права на запись в
+          # Actions; пока право есть, счётчик переписываем.
           OPENCODE_CONFIG_CONTENT: '{"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"shell","resource":"gh run delete *","effect":"deny"},{"action":"shell","resource":"gh api *DELETE*","effect":"deny"},{"action":"shell","resource":"gh api *delete*","effect":"deny"},{"action":"shell","resource":"gh api *actions/runs*","effect":"deny"},{"action":"shell","resource":"gh api *actions/artifacts*","effect":"deny"},{"action":"shell","resource":"curl *DELETE*","effect":"deny"},{"action":"shell","resource":"curl *delete*","effect":"deny"}],"mcp":{"servers":{"render":{"type":"remote","url":"https://mcp.render.com/mcp","oauth":false,"disabled":true}}}}'
         run: |
           set +e
@@ -242,6 +250,12 @@ jobs:
           BUDGET_REASON: ${{ steps.budget.outputs.reason }}
           PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
           AGENT_OUTCOME: ${{ steps.agent.outcome }}
+          BUDGET_OUTCOME: ${{ steps.budget.outcome }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          NODE_OUTCOME: ${{ steps.node.outcome }}
+          OPENCODE_OUTCOME: ${{ steps.opencode.outcome }}
+          SKILLS_OUTCOME: ${{ steps.skills.outcome }}
+          GIT_AUTHOR_OUTCOME: ${{ steps.git-author.outcome }}
           AGENT_EXIT: ${{ steps.agent.outputs.exit_code }}
           DEFAULT_SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -249,14 +263,23 @@ jobs:
         run: |
           set -uo pipefail
           reason=""
+          # Отменённый шаг не дописывает код завершения, а шаги до агента при
+          # отмене остаются пропущенными: без этой проверки остановленный
+          # человеком запуск выглядел бы ошибкой подготовки или агента.
+          cancelled="false"
+          for outcome in "$BUDGET_OUTCOME" "$CHECKOUT_OUTCOME" "$NODE_OUTCOME" \
+            "$OPENCODE_OUTCOME" "$SKILLS_OUTCOME" "$GIT_AUTHOR_OUTCOME" \
+            "$PREPARE_OUTCOME" "$AGENT_OUTCOME"; do
+            if [ "$outcome" = "cancelled" ]; then
+              cancelled="true"
+            fi
+          done
           if [ "$ALLOW" = "false" ]; then
             reason="$BUDGET_REASON"
+          elif [ "$cancelled" = "true" ]; then
+            reason="cancelled"
           elif [ "$PREPARE_OUTCOME" != "success" ]; then
             reason="infra"
-          elif [ "$AGENT_OUTCOME" = "cancelled" ]; then
-            # Отменённый шаг не дописывает код завершения: без этой ветки
-            # остановленный человеком запуск выглядел бы ошибкой агента.
-            reason="cancelled"
           else
             case "$AGENT_EXIT" in
               0) reason="" ;;
