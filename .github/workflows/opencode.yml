@@ -50,9 +50,11 @@ jobs:
       # Предел проверяется до вызова модели и до установки инструментов.
       # Счётчик хранится в истории запусков: комментарий PR его не меняет, а
       # токен агента не может удалить прогоны. Учитываются отменённые запуски
-      # и повторные запуски через Re-run (run_attempt); полностью пропущенные
-      # запуски, которые не дошли до задания, не считаются. Текущий запуск из
-      # подсчёта исключён.
+      # и повторные запуски через Re-run: у чужого запуска берётся весь
+      # `run_attempt`, у текущего — только уже израсходованные попытки
+      # (`run_attempt - 1`), иначе повторный запуск того же прогона обходил бы
+      # предел. Полностью пропущенные запуски, которые не дошли до задания, не
+      # считаются.
       - name: Check run budget
         id: budget
         env:
@@ -60,6 +62,7 @@ jobs:
           NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
           IS_PULL_REQUEST: ${{ github.event_name == 'pull_request_review_comment' || github.event.issue.pull_request != null }}
           RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
           if [ "$IS_PULL_REQUEST" != "true" ]; then
@@ -67,12 +70,13 @@ jobs:
             echo "allow=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          used="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/opencode.yml/runs?per_page=100" \
+          others="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/opencode.yml/runs?per_page=100" \
             --jq '.workflow_runs[] | [.id, .name, .conclusion, .run_attempt] | @tsv' \
             | awk -F'\t' -v title="opencode #$NUMBER" -v id="$RUN_ID" \
               '$2 == title && $1 "" != id "" && $3 != "skipped" { used += $4 } END { print used + 0 }')"
-          echo "Запусков агента в pull request #$NUMBER: $used, предел: $PR_RUN_LIMIT"
-          if [ "$used" -ge "$PR_RUN_LIMIT" ]; then
+          spent=$((others + RUN_ATTEMPT - 1))
+          echo "Запусков агента в pull request #$NUMBER: $spent (чужие: $others, попытки текущего: $((RUN_ATTEMPT - 1))), предел: $PR_RUN_LIMIT"
+          if [ "$spent" -ge "$PR_RUN_LIMIT" ]; then
             echo "allow=false" >> "$GITHUB_OUTPUT"
             echo "reason=limit_exhausted" >> "$GITHUB_OUTPUT"
           else
@@ -235,8 +239,17 @@ jobs:
             exit 0
           fi
           sha="$DEFAULT_SHA"
+          sha_known="true"
           if [ "$IS_PULL_REQUEST" = "true" ]; then
-            sha="$(gh pr view "$NUMBER" --json headRefOid --jq .headRefOid || echo "$DEFAULT_SHA")"
+            # SHA берётся из API по полному пути: шаг работает и без checkout,
+            # когда репозиторий не клонирован. Подменять его молча нельзя —
+            # `github.sha` здесь указывает на ветку по умолчанию, а не на PR.
+            if head_sha="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq .head.sha 2>/dev/null)" && [ -n "$head_sha" ]; then
+              sha="$head_sha"
+            else
+              sha="не удалось получить"
+              sha_known="false"
+            fi
           fi
           {
             echo "Запуск агента остановлен: **$reason**. Нужен человек."
@@ -248,13 +261,24 @@ jobs:
             if [ "$reason" = "limit_exhausted" ]; then
               echo "- Предел запусков на pull request: $PR_RUN_LIMIT. Модель не вызывалась."
             fi
-            echo
-            echo "Причина не определена — проверьте логи прогона."
+            case "$reason" in
+              limit_exhausted | timeout | infra | agent_failed) ;;
+              *)
+                echo
+                echo "Причина не определена — проверьте логи прогона."
+                ;;
+            esac
           } > "$RUNNER_TEMP/run-report.md"
           cat "$RUNNER_TEMP/run-report.md"
-          gh issue comment "$NUMBER" --body-file "$RUNNER_TEMP/run-report.md"
+          # Репозиторий задан явно: шаг идёт после шагов, которые могут не
+          # выполниться, и git remote в рабочей копии может отсутствовать.
+          # Неудачная публикация — падение шага: молчаливый отчёт недопустим.
+          if ! gh issue comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/run-report.md"; then
+            echo "Не удалось опубликовать отчёт о запуске." >&2
+            exit 1
+          fi
           # Исчерпание бюджета — ожидаемый отказ, задание завершается успешно.
-          # Остальные причины оставляют прогон упавшим.
-          if [ "$reason" != "limit_exhausted" ]; then
+          # Остальные причины и неполный отчёт оставляют прогон упавшим.
+          if [ "$reason" != "limit_exhausted" ] || [ "$sha_known" != "true" ]; then
             exit 1
           fi
