@@ -48,13 +48,15 @@ jobs:
       PR_RUN_LIMIT: 3
     steps:
       # Предел проверяется до вызова модели и до установки инструментов.
-      # Счётчик хранится в истории запусков: комментарий PR его не меняет, а
-      # токен агента не может удалить прогоны. Учитываются отменённые запуски
-      # и повторные запуски через Re-run: у чужого запуска берётся весь
-      # `run_attempt`, у текущего — только уже израсходованные попытки
-      # (`run_attempt - 1`), иначе повторный запуск того же прогона обходил бы
-      # предел. Полностью пропущенные запуски, которые не дошли до задания, не
-      # считаются.
+      # Счётчик хранится в истории запусков: комментарий PR его не меняет.
+      # У токена агента право на запись в Actions есть (проверено прогоном,
+      # ссылка в README), поэтому история переписываема: удаление прогонов и
+      # артефактов запрещено правилами прав агента, а основная защита — снять
+      # право Actions с токена. Учитываются отменённые запуски и повторные
+      # запуски через Re-run: у чужого запуска берётся весь `run_attempt`, у
+      # текущего — только уже израсходованные попытки (`run_attempt - 1`),
+      # иначе повторный запуск того же прогона обходил бы предел. Полностью
+      # пропущенные запуски, которые не дошли до задания, не считаются.
       - name: Check run budget
         id: budget
         env:
@@ -70,8 +72,27 @@ jobs:
             echo "allow=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          others="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/opencode.yml/runs?per_page=100" \
-            --jq '.workflow_runs[] | [.id, .name, .conclusion, .run_attempt] | @tsv' \
+          # Сбой чтения истории не должен сразу расходовать попытку: чтение
+          # повторяется. Если история недоступна после трёх попыток, шаг падает
+          # и агент не запускается — отказ в сторону безопасности; такой прогон
+          # расходует попытку, и это зафиксировано в README.
+          runs=""
+          history_read="false"
+          for attempt in 1 2 3; do
+            if runs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/opencode.yml/runs?per_page=100" \
+              --jq '.workflow_runs[] | [.id, .name, .conclusion, .run_attempt] | @tsv' 2>&1)"; then
+              history_read="true"
+              break
+            fi
+            echo "Не удалось прочитать историю запусков (попытка $attempt): $runs" >&2
+            runs=""
+            sleep 5
+          done
+          if [ "$history_read" != "true" ]; then
+            echo "История запусков недоступна: предел не проверен, агент не запускается." >&2
+            exit 1
+          fi
+          others="$(printf '%s\n' "$runs" \
             | awk -F'\t' -v title="opencode #$NUMBER" -v id="$RUN_ID" \
               '$2 == title && $1 "" != id "" && $3 != "skipped" { used += $4 } END { print used + 0 }')"
           spent=$((others + RUN_ATTEMPT - 1))
@@ -172,8 +193,11 @@ jobs:
           COMMENT_SIDE: ${{ github.event.comment.side }}
           COMMENT_DIFF_HUNK: ${{ github.event.comment.diff_hunk }}
           # На раннере некому ответить на вопрос агента, а Render MCP без ключа
-          # только мешает: ключ лежит в файле вне репозитория.
-          OPENCODE_CONFIG_CONTENT: '{"permissions":[{"action":"question","resource":"*","effect":"deny"}],"mcp":{"servers":{"render":{"type":"remote","url":"https://mcp.render.com/mcp","oauth":false,"disabled":true}}}}'
+          # только мешает: ключ лежит в файле вне репозитория. Счётчик предела
+          # запусков лежит в истории запусков, поэтому удаление прогонов и
+          # артефактов запрещено правилами: это второй слой, основная защита —
+          # отсутствие у токена агента права на запись в Actions.
+          OPENCODE_CONFIG_CONTENT: '{"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"shell","resource":"gh run delete *","effect":"deny"},{"action":"shell","resource":"gh api *DELETE*","effect":"deny"},{"action":"shell","resource":"gh api *delete*","effect":"deny"},{"action":"shell","resource":"gh api *actions/runs*","effect":"deny"},{"action":"shell","resource":"gh api *actions/artifacts*","effect":"deny"},{"action":"shell","resource":"curl *DELETE*","effect":"deny"},{"action":"shell","resource":"curl *delete*","effect":"deny"}],"mcp":{"servers":{"render":{"type":"remote","url":"https://mcp.render.com/mcp","oauth":false,"disabled":true}}}}'
         run: |
           set +e
           timeout -k 10s 600s mise exec opencode@2.6.6 -- opencode run --standalone --auto --archived --model minimax/MiniMax-M4 "
@@ -205,8 +229,9 @@ jobs:
           echo "Код завершения агента: $code"
 
       # Итог публикует шаг без модели: у него нет ни ключа модели, ни токена
-      # агента. Причина — limit_exhausted, timeout, infra или agent_failed;
-      # при неопределённой причине её проверяют по логам прогона.
+      # агента. Причина — limit_exhausted, timeout, infra, agent_failed или
+      # cancelled (запуск остановлен человеком либо тайм-аутом задания); при
+      # неопределённой причине её проверяют по логам прогона.
       - name: Publish run report
         if: always()
         env:
@@ -216,7 +241,9 @@ jobs:
           ALLOW: ${{ steps.budget.outputs.allow }}
           BUDGET_REASON: ${{ steps.budget.outputs.reason }}
           PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
+          AGENT_OUTCOME: ${{ steps.agent.outcome }}
           AGENT_EXIT: ${{ steps.agent.outputs.exit_code }}
+          CANCELLED: ${{ cancelled() }}
           DEFAULT_SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -227,6 +254,10 @@ jobs:
             reason="$BUDGET_REASON"
           elif [ "$PREPARE_OUTCOME" != "success" ]; then
             reason="infra"
+          elif [ "$AGENT_OUTCOME" = "cancelled" ] || [ "$CANCELLED" = "true" ]; then
+            # Отменённый шаг не дописывает код завершения: без этой ветки
+            # остановленный человеком запуск выглядел бы ошибкой агента.
+            reason="cancelled"
           else
             case "$AGENT_EXIT" in
               0) reason="" ;;
@@ -244,7 +275,8 @@ jobs:
             # SHA берётся из API по полному пути: шаг работает и без checkout,
             # когда репозиторий не клонирован. Подменять его молча нельзя —
             # `github.sha` здесь указывает на ветку по умолчанию, а не на PR.
-            if head_sha="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq .head.sha 2>/dev/null)" && [ -n "$head_sha" ]; then
+            # Ошибку API оставляем в логе: по нему причину неудачи видно.
+            if head_sha="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq .head.sha)" && [ -n "$head_sha" ]; then
               sha="$head_sha"
             else
               sha="не удалось получить"
@@ -262,7 +294,7 @@ jobs:
               echo "- Предел запусков на pull request: $PR_RUN_LIMIT. Модель не вызывалась."
             fi
             case "$reason" in
-              limit_exhausted | timeout | infra | agent_failed) ;;
+              limit_exhausted | timeout | infra | agent_failed | cancelled) ;;
               *)
                 echo
                 echo "Причина не определена — проверьте логи прогона."
