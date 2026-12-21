@@ -40,6 +40,14 @@ jobs:
         with:
           token: ${{ secrets.AGENT_GITHUB_TOKEN }}
 
+      # Node нужен только для npx: CLI агента ставит mise, а скиллы — CLI
+      # скиллов. Версия закреплена, чтобы установка скиллов не менялась вместе
+      # с Node на образе раннера.
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+
       # CLI агента — инструмент раннера, а не зависимость приложения. Версия
       # закреплена, кэш выключен: триггер issue_comment запускает код из
       # комментария, и кэш такого задания не должен попадать в другие запуски.
@@ -50,6 +58,22 @@ jobs:
           version: 2026.12.14
           install_args: opencode@2.6.6
           cache: false
+
+      # Скиллы первого проекта на чистом раннере не стоят: они установлены
+      # глобально только на машине разработчика. Здесь они ставятся в
+      # ~/.agents/skills, откуда OpenCode загружает их по имени. Закреплены и
+      # версия CLI скиллов, и коммит источника — тот же, что стоит локально.
+      - name: Install skills
+        timeout-minutes: 3
+        env:
+          # Телеметрия CLI скиллов на раннере не нужна.
+          DO_NOT_TRACK: "1"
+        run: |
+          npx --yes skills@1.12.1 add mattpocock/skills@9169c92c5e536f285f006f878095963b4afc675e --skill '*' --agent opencode --global --yes
+          # Скиллы первого проекта должны быть на месте до вызова агента.
+          for skill in to-spec to-tickets implement-spec; do
+            test -f "$HOME/.agents/skills/$skill/SKILL.md"
+          done
 
       - name: Configure git author
         run: |
@@ -82,6 +106,9 @@ jobs:
             You are the coding agent of the repository $GITHUB_REPOSITORY, started by GitHub Actions.
             A trusted human commented on issue or pull request #$NUMBER. The comment is your task.
             Read AGENTS.md first. Read the discussion with gh issue view $NUMBER --comments.
+            Skills to-spec, to-tickets and implement-spec are installed in ~/.agents/skills.
+            They are hidden from your skill list, so when the comment names a skill, load it
+            with the skill tool by that exact ID and follow it. The issue tracker settings are in docs/agents/.
             For a pull request run gh pr checkout $NUMBER first, then commit to its branch and run git push.
             For other code changes create a branch, commit, run git push and open
             the pull request with the command GH_TOKEN=\$AGENT_GITHUB_TOKEN gh pr create.

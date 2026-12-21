@@ -83,6 +83,36 @@ cd ai-for-developers-project-387
 
 Изменение считается готовым, когда команда `./bin/dev check` завершилась с кодом 0. Git-хуки дублируют часть проверок перед коммитом и push: pre-commit запускает линтер и форматтер на staged-файлах, commit-msg проверяет сообщение по Conventional Commits, pre-push запускает `./bin/dev check`.
 
+## Агент в GitHub Actions
+
+В репозитории работает агент OpenCode: он отвечает на команды в комментариях к issue и pull request и вносит изменения через ветку и PR.
+
+Воркфлоу `opencode` (`.github/workflows/opencode.yml`):
+
+- События: `issue_comment` и `pull_request_review_comment`, только `types: [created]`. Правка комментария агента новый запуск не вызывает.
+- Команды вызова: `/oc` и `/opencode` в начале комментария или после пробела. Других команд нет.
+- Кто может вызвать: участник с ролью `OWNER`, `COLLABORATOR` или `MEMBER` в этом репозитории; комментарии ботов игнорируются. Условие проверяется до шага с секретами, поэтому комментарий постороннего и PR из fork агента не запускают.
+- Модель: `minimax/MiniMax-M4`, ключ — секрет `MINIMAX_API_KEY`.
+- CLI: OpenCode 2.6.6, версия закреплена; запуск — `opencode run --standalone --auto --archived --model minimax/MiniMax-M4`.
+- Скиллы первого проекта на раннере ставятся заново в `~/.agents/skills`: на чистом раннере их нет. Источник — `mattpocock/skills`, версия CLI скиллов и коммит источника закреплены. Скиллы `to-spec`, `to-tickets` и `implement-spec` скрыты из списка модели, поэтому агент загружает их по имени, когда комментарий называет скилл. Настройки трекера — в `docs/agents/`.
+- Права задания: `contents: read`, `issues: write`, `pull-requests: write`. Комментарии и issue агент публикует токеном задания `GITHUB_TOKEN`, ветку и PR — fine-grained токеном из секрета `AGENT_GITHUB_TOKEN`; поэтому на PR агента запускаются CI и авторевью.
+- Правила: файловым инструментам запрещено выходить за репозиторий (`external_directory` в [opencode.json](opencode.json), разрешён только каталог скиллов), а вопросы на раннере запрещены — отвечать на них некому.
+- Тайм-аут задания — 15 минут, шаг агента — 10 минут; `concurrency` по номеру issue или PR не даёт двум запускам менять одну задачу одновременно.
+- Результат: ответ агента — комментарием в том же issue или PR, изменения кода — веткой и PR, прогон и логи — в [Actions](https://github.com/gorbdan-code/ai-for-developers-project-387/actions).
+
+Остальные воркфлоу с агентом:
+
+| Воркфлоу                 | Событие                                                         | Назначение                                                                     |
+| ------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `opencode-review.yml`    | `pull_request`: opened, synchronize, reopened, ready_for_review | Независимое ревью PR: агент только читает, комментарий публикует отдельный шаг |
+| `audit-dependencies.yml` | Расписание и `workflow_dispatch`                                | OSV-Scanner проверяет lockfile, агент разбирает отчёт и ведёт issue            |
+| `audit-todo.yml`         | Расписание и `workflow_dispatch`                                | Аудит маркеров TODO, FIXME и HACK, агент ведёт issue                           |
+
+Отличия от примера курса:
+
+- CLI агента ставится через `jdx/mise-action` (`opencode@2.6.6`), а не командой `npm install --global @opencode/cli@2.5.1`. Node 24 через `actions/setup-node` нужен только для установки скиллов.
+- Ключ модели лежит в секрете `MINIMAX_API_KEY`, а не `OPENCODE_API_KEY`: имя секрета зависит от провайдера в поле `model`.
+
 ## API
 
 Базовый путь — `/api`. Источник истины — контракт на TypeSpec (`packages/backend/contract/main.tsp`); `packages/backend/openapi.json`, zod-схемы бэкенда и клиентский SDK фронтенда генерируются из него и вручную не редактируются.
