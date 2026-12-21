@@ -29,10 +29,10 @@ jobs:
       contents: read
       issues: write
     steps:
-      # Граница доверия — этот шаг, он стоит до шага с секретами. Репозиторий
+      # Граница доверия — этот шаг, он стоит до шага с ключом модели. Репозиторий
       # публичный, поэтому issue может открыть любой, а тело issue — недоверенные
-      # данные. Разбираются новые issue без статуса и ответы людей в issue,
-      # которые ждут информации.
+      # данные. Разбираются новые issue без статуса и ответы автора issue или
+      # участника репозитория в открытом issue, который ждёт информации.
       - name: Gate
         id: gate
         env:
@@ -101,6 +101,14 @@ jobs:
             if jq -e '.comment.body | test("(^|\\s)/(oc|opencode)")' "$event" > /dev/null; then
               skip "Комментарий с командой агента разбор не запускает."
             fi
+            if [ "$(jq -r '.issue.state // ""' "$event")" != "open" ]; then
+              skip "Issue закрыт — разбор не нужен."
+            fi
+            # Ответа ждут от автора issue; участник репозитория тоже может его
+            # дополнить. Комментарий постороннего в чужом issue разбор не запускает.
+            if [ "$(jq -r 'if (.comment.author_association | IN("OWNER","MEMBER","COLLABORATOR")) or ((.comment.user.login // "") != "" and .comment.user.login == .issue.user.login) then "yes" else "no" end' "$event")" != "yes" ]; then
+              skip "Комментарий постороннего в чужом issue разбор не запускает."
+            fi
             if ! grep -qx 'needs-info' <<< "$labels"; then
               skip "Issue не ждёт информации от автора."
             fi
@@ -110,9 +118,10 @@ jobs:
             if grep -Eq '^(needs-triage|needs-info|ready-for-agent|ready-for-human|wontfix)$' <<< "$labels"; then
               skip "У issue уже есть статус разбора."
             fi
-            if grep -q '^wayfinder:' <<< "$labels"; then
-              skip "Это тикет wayfinder, а не входящее обращение."
-            fi
+          fi
+
+          if grep -q '^wayfinder:' <<< "$labels"; then
+            skip "Это тикет wayfinder, а не входящее обращение."
           fi
 
           {
@@ -310,7 +319,7 @@ jobs:
         if: always() && steps.gate.outputs.run == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: triage-${{ steps.gate.outputs.number }}
+          name: triage-${{ steps.gate.outputs.number }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/triage.md
             ${{ runner.temp }}/triage.jsonl
