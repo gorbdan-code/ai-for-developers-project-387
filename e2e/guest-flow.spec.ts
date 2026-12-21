@@ -20,6 +20,17 @@ if (!apiUrl) {
   throw new Error("E2E_API_URL is required to run the browser scenario");
 }
 
+// Colors Mantine computes from the theme primary color (built-in green palette).
+const PRIMARY_COLOR = "rgb(64, 192, 87)"; // green[6]: filled buttons, header link, input focus border
+const LIGHT_BACKGROUND = "rgb(211, 249, 216)"; // green[1]: light buttons of days and slots
+const LIGHT_TEXT = "rgb(43, 138, 62)"; // green[9]: text of light buttons
+
+// Semantic colors that must not follow the primary color.
+const ERROR_TEXT = "rgb(201, 42, 42)"; // red[9]: text of the error alert
+const NEUTRAL_BACKGROUND = "rgb(255, 255, 255)"; // default button
+const NEUTRAL_TEXT = "rgb(0, 0, 0)"; // default button text
+const DISABLED_BACKGROUND = "rgb(233, 236, 239)"; // gray[2]: unavailable slot
+
 const WEEKDAYS = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
 const MONTHS_GENITIVE = [
   "января",
@@ -93,27 +104,48 @@ test("guest books a meeting and sees slot conflict", async ({ page, request }) =
   await page.goto("/booking");
   await expect(page.getByRole("heading", { name: "Запись на встречу" })).toBeVisible();
 
+  // Colors are checked before every click: a click leaves the pointer on the
+  // element, and the hover state would report a different shade.
+  await expect(page.getByRole("link", { name: "Календарь звонков" })).toHaveCSS(
+    "color",
+    PRIMARY_COLOR,
+  );
+
   // Step 1: choose the first meeting type.
   const cardA = page.getByRole("article", { name: "Знакомство" });
   await expect(cardA).toBeVisible();
-  await cardA.getByRole("button", { name: "Выбрать" }).click();
+  const chooseButtonA = cardA.getByRole("button", { name: "Выбрать" });
+  await expect(chooseButtonA).toHaveCSS("background-color", PRIMARY_COLOR);
+  await chooseButtonA.click();
 
   // Step 2: wait for availability of all days and open the chosen day.
   const dayButton = page.getByRole("button", { name: dayLabel });
   await expect(dayButton).toBeEnabled();
+  await expect(dayButton).toHaveCSS("background-color", LIGHT_BACKGROUND);
+  await expect(dayButton).toHaveCSS("color", LIGHT_TEXT);
   await dayButton.click();
 
   // Step 3: choose a free slot.
   const firstSlotButton = page.getByRole("button", { name: firstTime, exact: true });
   await expect(firstSlotButton).toBeEnabled();
+  await expect(firstSlotButton).toHaveCSS("background-color", LIGHT_BACKGROUND);
+  await expect(firstSlotButton).toHaveCSS("color", LIGHT_TEXT);
   await firstSlotButton.click();
 
   // Step 4: fill the form and submit it.
   await expect(page.getByText("Тип встречи: Знакомство")).toBeVisible();
   await expect(page.getByText(`Время: ${firstTime}`)).toBeVisible();
-  await page.getByLabel("Имя").fill("Иван Петров");
+  const nameInput = page.getByLabel("Имя");
+  await nameInput.focus();
+  await expect(nameInput).toHaveCSS("border-color", PRIMARY_COLOR);
+  const backButton = page.getByRole("button", { name: "Назад" });
+  await expect(backButton).toHaveCSS("background-color", NEUTRAL_BACKGROUND);
+  await expect(backButton).toHaveCSS("color", NEUTRAL_TEXT);
+  await nameInput.fill("Иван Петров");
   await page.getByLabel("Email").fill("ivan@example.com");
-  await page.getByRole("button", { name: "Записаться", exact: true }).click();
+  const submitButton = page.getByRole("button", { name: "Записаться", exact: true });
+  await expect(submitButton).toHaveCSS("background-color", PRIMARY_COLOR);
+  await submitButton.click();
 
   // Step 5: booking result.
   await expect(page.getByRole("heading", { name: "Вы записаны" })).toBeVisible();
@@ -134,7 +166,9 @@ test("guest books a meeting and sees slot conflict", async ({ page, request }) =
   console.log(`[e2e] booking visible in GET /api/owner/meetings as ${bookedMeeting?.id}`);
 
   // Start again with the other meeting type.
-  await page.getByRole("button", { name: "Записаться ещё раз" }).click();
+  const bookAgainButton = page.getByRole("button", { name: "Записаться ещё раз" });
+  await expect(bookAgainButton).toHaveCSS("background-color", PRIMARY_COLOR);
+  await bookAgainButton.click();
   const cardB = page.getByRole("article", { name: "Консультация" });
   await expect(cardB).toBeVisible();
   await cardB.getByRole("button", { name: "Выбрать" }).click();
@@ -151,6 +185,7 @@ test("guest books a meeting and sees slot conflict", async ({ page, request }) =
   const occupiedFirstSlot = page.getByRole("button", { name: `${firstTime} недоступно` });
   await expect(occupiedFirstSlot).toBeVisible();
   await expect(occupiedFirstSlot).toBeDisabled();
+  await expect(occupiedFirstSlot).toHaveCSS("background-color", DISABLED_BACKGROUND);
   console.log(`[e2e] occupied start ${firstTime} is absent from the slot grid`);
 
   // Open the form, then occupy the chosen slot through the real API with the other type.
@@ -184,6 +219,7 @@ test("guest books a meeting and sees slot conflict", async ({ page, request }) =
   expect(bookingError.code).toBe("slot_taken");
 
   await expect(page.getByRole("alert")).toContainText("Слот уже занят");
+  await expect(page.getByRole("alert")).toHaveCSS("color", ERROR_TEXT);
   await expect(page.getByRole("button", { name: competingTime, exact: true })).toHaveCount(0);
   const occupiedCompetingSlot = page.getByRole("button", {
     name: `${competingTime} недоступно`,
