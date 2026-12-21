@@ -12,4 +12,6 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 
+The state labels are applied automatically by the triage workflow (`.github/workflows/triage.yml`) when an issue is opened and when a person replies on an issue labelled `needs-info`. Closing an issue labelled `wontfix` stays with the maintainer.
+
 Edit the "Label in our tracker" column to match whatever vocabulary you actually use.
