@@ -57,6 +57,26 @@ function timeLabel(startsAt: string): string {
   return startsAt.slice(11, 16);
 }
 
+// The scenario composes the expected words itself from the duration the API
+// returned, so the assertion does not repeat the interface implementation.
+function durationWords(durationMinutes: number): string {
+  const pluralRules = new Intl.PluralRules("ru-RU");
+  const parts: string[] = [];
+  const hours = Math.floor(durationMinutes / 60);
+  const minutes = durationMinutes % 60;
+  if (hours > 0) {
+    const category = pluralRules.select(hours);
+    const word = category === "one" ? "час" : category === "few" ? "часа" : "часов";
+    parts.push(`${hours} ${word}`);
+  }
+  if (minutes > 0) {
+    const category = pluralRules.select(minutes);
+    const word = category === "one" ? "минута" : category === "few" ? "минуты" : "минут";
+    parts.push(`${minutes} ${word}`);
+  }
+  return parts.join(" ");
+}
+
 async function createMeetingType(
   request: APIRequestContext,
   name: string,
@@ -134,7 +154,8 @@ test("guest books a meeting and sees slot conflict", async ({ page, request }) =
 
   // Step 4: fill the form and submit it.
   await expect(page.getByText("Тип встречи: Знакомство")).toBeVisible();
-  await expect(page.getByText(`Время: ${firstTime}`)).toBeVisible();
+  await expect(page.getByText(`Время: ${firstTime}`, { exact: true })).toBeVisible();
+  await expect(page.getByText(/Длительность/)).toHaveCount(0);
   const nameInput = page.getByLabel("Имя");
   await nameInput.focus();
   await expect(nameInput).toHaveCSS("border-color", PRIMARY_COLOR);
@@ -147,9 +168,16 @@ test("guest books a meeting and sees slot conflict", async ({ page, request }) =
   await expect(submitButton).toHaveCSS("background-color", PRIMARY_COLOR);
   await submitButton.click();
 
+  // The result step lays out differently from the form, so the pointer left on the
+  // submit button can rest over a result control and report its hover shade.
+  await page.mouse.move(0, 0);
+
   // Step 5: booking result.
   await expect(page.getByRole("heading", { name: "Вы записаны" })).toBeVisible();
   await expect(page.getByText("Тип встречи: Знакомство")).toBeVisible();
+  await expect(
+    page.getByText(`Длительность: ${durationWords(typeA.durationMinutes)}`, { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText(`Время: ${firstTime}`)).toBeVisible();
   await expect(page.getByText("Имя: Иван Петров")).toBeVisible();
   await expect(page.getByText("Email: ivan@example.com")).toBeVisible();
