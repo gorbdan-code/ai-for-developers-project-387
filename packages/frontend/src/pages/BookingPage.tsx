@@ -24,6 +24,7 @@ import { AppLayout } from "../components/AppLayout";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
 import { formatDurationWords } from "../formatDuration";
+import { formatMeetingInterval } from "../formatMeetingInterval";
 import { formatDateLong, formatDayButton, formatTime, SLOT_TIMES } from "./booking/format";
 
 type BookingStep = "type" | "day" | "slot" | "form" | "result";
@@ -619,16 +620,27 @@ function SelectionSummary({
   type,
   date,
   startsAt,
+  durationMinutes,
 }: {
   type: MeetingType;
   date: string;
   startsAt: string;
+  durationMinutes?: number;
 }) {
+  // The booked meeting comes with its duration, so its summary shows the duration
+  // row and the whole interval; the confirmation form keeps the start only.
+  const timeText =
+    durationMinutes === undefined
+      ? formatTime(startsAt)
+      : formatMeetingInterval(startsAt, durationMinutes);
   return (
     <Stack gap={4}>
       <Text>Тип встречи: {type.name}</Text>
+      {durationMinutes === undefined ? null : (
+        <Text>Длительность: {formatDurationWords(durationMinutes)}</Text>
+      )}
       <Text>Дата: {formatDateLong(date)}</Text>
-      <Text>Время: {formatTime(startsAt)}</Text>
+      <Text>Время: {timeText}</Text>
     </Stack>
   );
 }
@@ -711,6 +723,7 @@ function ResultStep({ meeting, onBookAgain }: { meeting: Meeting; onBookAgain: (
         type={meeting.meetingType}
         date={meeting.startsAt.slice(0, 10)}
         startsAt={meeting.startsAt}
+        durationMinutes={meeting.meetingType.durationMinutes}
       />
       <Text>Имя: {meeting.guestName}</Text>
       <Text>Email: {meeting.guestEmail}</Text>

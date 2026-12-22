@@ -57,6 +57,19 @@ function timeLabel(startsAt: string): string {
   return startsAt.slice(11, 16);
 }
 
+// The scenario composes the expected interval itself from the slot start on the
+// wire and the duration the API returned for the type, so the assertion does not
+// repeat the interface implementation. The wire offset is always +03:00 and a
+// meeting never crosses midnight, so plain wall-clock arithmetic is enough.
+function intervalLabel(startsAt: string, durationMinutes: number): string {
+  const [hours, minutes] = startsAt.slice(11, 16).split(":").map(Number);
+  const startMinutes = hours * 60 + minutes;
+  const endMinutes = startMinutes + durationMinutes;
+  const clock = (totalMinutes: number) =>
+    `${String(Math.floor(totalMinutes / 60)).padStart(2, "0")}:${String(totalMinutes % 60).padStart(2, "0")}`;
+  return `${clock(startMinutes)}–${clock(endMinutes)}`;
+}
+
 async function createMeetingType(
   request: APIRequestContext,
   name: string,
@@ -134,7 +147,8 @@ test("guest books a meeting and sees slot conflict", async ({ page, request }) =
 
   // Step 4: fill the form and submit it.
   await expect(page.getByText("Тип встречи: Знакомство")).toBeVisible();
-  await expect(page.getByText(`Время: ${firstTime}`)).toBeVisible();
+  await expect(page.getByText(`Время: ${firstTime}`, { exact: true })).toBeVisible();
+  await expect(page.getByText(/Длительность/)).toHaveCount(0);
   const nameInput = page.getByLabel("Имя");
   await nameInput.focus();
   await expect(nameInput).toHaveCSS("border-color", PRIMARY_COLOR);
@@ -147,13 +161,23 @@ test("guest books a meeting and sees slot conflict", async ({ page, request }) =
   await expect(submitButton).toHaveCSS("background-color", PRIMARY_COLOR);
   await submitButton.click();
 
+  // The result step lays out differently from the form, so the pointer left on the
+  // submit button can rest over a result control and report its hover shade.
+  await page.mouse.move(0, 0);
+
   // Step 5: booking result.
+  // The browser time zone is pinned to UTC (playwright.config.ts), so the
+  // interval assertion below fails in any environment for an implementation that
+  // computes the interval in the local time of the device.
+  expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe("UTC");
+  const expectedInterval = intervalLabel(firstSlot, typeA.durationMinutes);
   await expect(page.getByRole("heading", { name: "Вы записаны" })).toBeVisible();
   await expect(page.getByText("Тип встречи: Знакомство")).toBeVisible();
-  await expect(page.getByText(`Время: ${firstTime}`)).toBeVisible();
+  await expect(page.getByText("Длительность: 30 минут", { exact: true })).toBeVisible();
+  await expect(page.getByText(`Время: ${expectedInterval}`, { exact: true })).toBeVisible();
   await expect(page.getByText("Имя: Иван Петров")).toBeVisible();
   await expect(page.getByText("Email: ivan@example.com")).toBeVisible();
-  console.log(`[e2e] UI shows "Вы записаны" for ${firstTime} on ${day}`);
+  console.log(`[e2e] UI shows "Вы записаны" for ${firstTime} (${expectedInterval}) on ${day}`);
 
   const ownerMeetingsResponse = await request.get(`${apiUrl}/api/owner/meetings`);
   expect(ownerMeetingsResponse.status()).toBe(200);

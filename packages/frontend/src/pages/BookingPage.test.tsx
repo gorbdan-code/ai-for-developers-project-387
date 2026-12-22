@@ -549,6 +549,14 @@ const meetingResult = {
   guestEmail: "ivan@example.com",
 };
 
+async function openResultStep(user: ReturnType<typeof userEvent.setup>) {
+  await openFormStep(user);
+  await user.type(screen.getByLabelText("Имя"), "Иван Петров");
+  await user.type(screen.getByLabelText("Email"), "ivan@example.com");
+  await user.click(screen.getByRole("button", { name: "Записаться" }));
+  await screen.findByRole("heading", { name: "Вы записаны" });
+}
+
 describe("BookingPage step 4: form", () => {
   it("shows the choice summary, guest fields and buttons", async () => {
     const user = userEvent.setup();
@@ -561,6 +569,17 @@ describe("BookingPage step 4: form", () => {
     expect(screen.getByLabelText("Email")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Записаться" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Назад" })).toBeInTheDocument();
+  });
+
+  it("keeps the confirmation summary start-only and without a duration row", async () => {
+    const user = userEvent.setup();
+    await openFormStep(user);
+
+    expect(screen.getByText("Тип встречи: Знакомство")).toBeInTheDocument();
+    expect(screen.getByText("Дата: 21 декабря 2026")).toBeInTheDocument();
+    expect(screen.getByText("Время: 10:00")).toBeInTheDocument();
+    expect(screen.queryByText(/Длительность/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/–/)).not.toBeInTheDocument();
   });
 
   it("blocks submit while the request is in flight and shows the result on success", async () => {
@@ -707,5 +726,91 @@ describe("BookingPage step 5: result", () => {
 
     expect(screen.getByLabelText("Имя")).toHaveValue("");
     expect(screen.getByLabelText("Email")).toHaveValue("");
+  });
+
+  // The chosen card is «Знакомство» with 30 minutes, so a response type with another
+  // duration shows that the row comes from the booking response, not from the form.
+  it.each([
+    [15, "15 минут"],
+    [30, "30 минут"],
+    [45, "45 минут"],
+    [60, "1 час"],
+    [90, "1 час 30 минут"],
+  ])(
+    "shows the duration of the meeting type from the booking response: %i",
+    async (minutes, words) => {
+      const user = userEvent.setup();
+      createMeetingMock.mockResolvedValue(
+        ok({ ...meetingResult, meetingType: { ...meetingTypes[0], durationMinutes: minutes } }),
+      );
+      await openResultStep(user);
+
+      expect(screen.getByText(`Длительность: ${words}`)).toBeInTheDocument();
+    },
+  );
+
+  it("keeps the meeting type row text unchanged", async () => {
+    const user = userEvent.setup();
+    createMeetingMock.mockResolvedValue(ok(meetingResult));
+    await openResultStep(user);
+
+    expect(screen.getByText("Тип встречи: Знакомство")).toBeInTheDocument();
+  });
+
+  it("lists the result rows in order: type, duration, date, time, name, email", async () => {
+    const user = userEvent.setup();
+    createMeetingMock.mockResolvedValue(ok(meetingResult));
+    await openResultStep(user);
+
+    const rows = screen.getAllByText(/^(Тип встречи|Длительность|Дата|Время|Имя|Email): /);
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "Тип встречи: Знакомство",
+      "Длительность: 30 минут",
+      "Дата: 21 декабря 2026",
+      "Время: 10:00–10:30",
+      "Имя: Иван Петров",
+      "Email: ivan@example.com",
+    ]);
+  });
+
+  // The chosen card is «Знакомство» with 30 minutes at 10:00, so a response with
+  // another start and duration shows that the interval comes from the booking
+  // response and covers the hour rollover and the 18:00 schedule boundary.
+  const intervalCases: Array<[string, number, string]> = [
+    ["09:45", 30, "Время: 09:45–10:15"],
+    ["17:30", 30, "Время: 17:30–18:00"],
+    ["17:45", 15, "Время: 17:45–18:00"],
+    ["09:00", 540, "Время: 09:00–18:00"],
+  ];
+
+  it.each(intervalCases)(
+    "shows the interval for a booking response starting at %s lasting %i minutes",
+    async (time, minutes, expected) => {
+      const user = userEvent.setup();
+      createMeetingMock.mockResolvedValue(
+        ok({
+          ...meetingResult,
+          meetingType: { ...meetingTypes[0], durationMinutes: minutes },
+          startsAt: slotAt("2026-12-21", time),
+        }),
+      );
+      await openResultStep(user);
+
+      expect(screen.getByText(expected)).toBeInTheDocument();
+    },
+  );
+
+  // The run pins its time zone to UTC (vitest.config.ts), so an implementation
+  // that used the local time of the device would show 07:00 for the Moscow
+  // instant 10:00. The first assertion fails when that pin is lost, so the check
+  // cannot silently pass on a machine in Europe/Moscow.
+  it("shows the Moscow interval regardless of the local time zone", async () => {
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe("UTC");
+    const user = userEvent.setup();
+    createMeetingMock.mockResolvedValue(ok(meetingResult));
+    await openResultStep(user);
+
+    expect(screen.getByText("Время: 10:00–10:30")).toBeInTheDocument();
+    expect(screen.queryByText(/07:00/)).not.toBeInTheDocument();
   });
 });
