@@ -70,26 +70,6 @@ function intervalLabel(startsAt: string, durationMinutes: number): string {
   return `${clock(startMinutes)}–${clock(endMinutes)}`;
 }
 
-// The scenario composes the expected words itself from the duration the API
-// returned, so the assertion does not repeat the interface implementation.
-function durationWords(durationMinutes: number): string {
-  const pluralRules = new Intl.PluralRules("ru-RU");
-  const parts: string[] = [];
-  const hours = Math.floor(durationMinutes / 60);
-  const minutes = durationMinutes % 60;
-  if (hours > 0) {
-    const category = pluralRules.select(hours);
-    const word = category === "one" ? "час" : category === "few" ? "часа" : "часов";
-    parts.push(`${hours} ${word}`);
-  }
-  if (minutes > 0) {
-    const category = pluralRules.select(minutes);
-    const word = category === "one" ? "минута" : category === "few" ? "минуты" : "минут";
-    parts.push(`${minutes} ${word}`);
-  }
-  return parts.join(" ");
-}
-
 async function createMeetingType(
   request: APIRequestContext,
   name: string,
@@ -189,9 +169,7 @@ test("guest books a meeting and sees slot conflict", async ({ page, request }) =
   const expectedInterval = intervalLabel(firstSlot, typeA.durationMinutes);
   await expect(page.getByRole("heading", { name: "Вы записаны" })).toBeVisible();
   await expect(page.getByText("Тип встречи: Знакомство")).toBeVisible();
-  await expect(
-    page.getByText(`Длительность: ${durationWords(typeA.durationMinutes)}`, { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("Длительность: 30 минут", { exact: true })).toBeVisible();
   await expect(page.getByText(`Время: ${expectedInterval}`, { exact: true })).toBeVisible();
   await expect(page.getByText("Имя: Иван Петров")).toBeVisible();
   await expect(page.getByText("Email: ivan@example.com")).toBeVisible();
