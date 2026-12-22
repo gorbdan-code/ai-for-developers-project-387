@@ -25,6 +25,9 @@ jobs:
   # Имя задания уникально: в защите ветки main обязательные проверки
   # различаются по имени задания, а `check` есть и у pr-check.yml.
   ci-check:
+    # Код из чужого репозитория не выполняется на раннере: проверяются только
+    # ветки этого репозитория, как в pr-check.yml и opencode-review.yml.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -35,6 +38,9 @@ jobs:
         run: ./bin/dev check
 
   production-image:
+    # Код из чужого репозитория не выполняется на раннере: проверяются только
+    # ветки этого репозитория, как в pr-check.yml и opencode-review.yml.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
