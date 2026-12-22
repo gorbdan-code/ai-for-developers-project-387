@@ -78,16 +78,11 @@ jobs:
           # В файл попадают все текстовые части последнего сообщения: одна
           # последняя часть может оказаться короткой подписью и потерять
           # замечания. Строки, которые не являются JSON, отбрасываются.
-          jq -Rn '[inputs | fromjson? | select(.type == "text")] | reduce .[] as $event ({ id: null, text: [] }; if $event.part.messageID == .id then .text += [$event.part.text] else { id: $event.part.messageID, text: [$event.part.text] } end) | .text | join("\n")' \
-            "$RUNNER_TEMP/opencode-review.jsonl" > "$RUNNER_TEMP/opencode-review.raw.md"
-          # Ответ JSON-строкой декодируется по той же причине, что и в
-          # triage.yml: иначе комментарий ревью придёт одной строкой в кавычках
-          # с экранированными переносами.
-          if jq -eRs 'fromjson? | type == "string"' < "$RUNNER_TEMP/opencode-review.raw.md" > /dev/null 2>&1; then
-            jq -rRs 'fromjson' < "$RUNNER_TEMP/opencode-review.raw.md" > "$RUNNER_TEMP/opencode-review.md"
-          else
-            cp "$RUNNER_TEMP/opencode-review.raw.md" "$RUNNER_TEMP/opencode-review.md"
-          fi
+          # Флаг `-r` обязателен: без него jq печатает строку как JSON — в
+          # кавычках и с экранированными переносами, и комментарий ревью
+          # приходит одной строкой с экранированными переносами.
+          jq -rRn '[inputs | fromjson? | select(.type == "text")] | reduce .[] as $event ({ id: null, text: [] }; if $event.part.messageID == .id then .text += [$event.part.text] else { id: $event.part.messageID, text: [$event.part.text] } end) | .text | join("\n")' \
+            "$RUNNER_TEMP/opencode-review.jsonl" > "$RUNNER_TEMP/opencode-review.md"
           test -s "$RUNNER_TEMP/opencode-review.md"
 
       # Публикация отделена от анализа: комментарий публикует этот шаг, а не

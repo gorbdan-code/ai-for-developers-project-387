@@ -247,18 +247,12 @@ jobs:
             < /dev/null | tee "$RUNNER_TEMP/triage.jsonl"
           # В файл попадают все текстовые части последнего сообщения: одна
           # последняя часть может оказаться короткой подписью и потерять ответ.
-          jq -Rn '[inputs | fromjson? | select(.type == "text")] | reduce .[] as $event ({ id: null, text: [] }; if $event.part.messageID == .id then .text += [$event.part.text] else { id: $event.part.messageID, text: [$event.part.text] } end) | .text | join("\n")' \
-            "$RUNNER_TEMP/triage.jsonl" > "$RUNNER_TEMP/triage.raw.md"
-          # Модель иногда возвращает ответ JSON-строкой: весь текст лежит на
-          # одной строке в кавычках с экранированными переносами. Тогда шаг
-          # публикации удаляет строку решения вместе со всем ответом и
-          # комментарий не публикуется. Обычный многострочный ответ JSON-строкой
-          # не является и не меняется.
-          if jq -eRs 'fromjson? | type == "string"' < "$RUNNER_TEMP/triage.raw.md" > /dev/null 2>&1; then
-            jq -rRs 'fromjson' < "$RUNNER_TEMP/triage.raw.md" > "$RUNNER_TEMP/triage.md"
-          else
-            cp "$RUNNER_TEMP/triage.raw.md" "$RUNNER_TEMP/triage.md"
-          fi
+          # Флаг `-r` обязателен: без него jq печатает строку как JSON — в
+          # кавычках и с экранированными переносами. Тогда весь ответ лежит на
+          # одной строке, и шаг публикации удаляет строку решения вместе с
+          # текстом: комментарий разбора не публикуется.
+          jq -rRn '[inputs | fromjson? | select(.type == "text")] | reduce .[] as $event ({ id: null, text: [] }; if $event.part.messageID == .id then .text += [$event.part.text] else { id: $event.part.messageID, text: [$event.part.text] } end) | .text | join("\n")' \
+            "$RUNNER_TEMP/triage.jsonl" > "$RUNNER_TEMP/triage.md"
           test -s "$RUNNER_TEMP/triage.md"
 
       # Публикация отделена от разбора: метки и комментарий применяет этот шаг по
