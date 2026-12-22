@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/gorbdan-code/ai-for-developers-project-387/compare/v1.1.0...v1.1.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **ci:** keep the OSV scan report out of commits ([#30](https://github.com/gorbdan-code/ai-for-developers-project-387/issues/30)) ([1b6dd8b](https://github.com/gorbdan-code/ai-for-developers-project-387/commit/1b6dd8b4bbf0cfc0f048a0496f67c6e58f297e60))
+
 ## [1.1.0](https://github.com/gorbdan-code/ai-for-developers-project-387/compare/v1.0.0...v1.1.0) (2026-12-22)
 
 
