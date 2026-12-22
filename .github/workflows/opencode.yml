@@ -36,7 +36,7 @@ jobs:
     # Запас после шага агента: шаг публикации причины должен успеть
     # отработать, когда шаг агента остановлен по своему тайм-ауту. При
     # тайм-ауте самого задания отчёт может не выполниться — это не гарантируется.
-    timeout-minutes: 20
+    timeout-minutes: 35
     permissions:
       contents: read
       issues: write
@@ -203,7 +203,7 @@ jobs:
           OPENCODE_CONFIG_CONTENT: '{"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"shell","resource":"gh run delete *","effect":"deny"},{"action":"shell","resource":"gh api *DELETE*","effect":"deny"},{"action":"shell","resource":"gh api *delete*","effect":"deny"},{"action":"shell","resource":"gh api *actions/runs*","effect":"deny"},{"action":"shell","resource":"gh api *actions/artifacts*","effect":"deny"},{"action":"shell","resource":"curl *DELETE*","effect":"deny"},{"action":"shell","resource":"curl *delete*","effect":"deny"}],"mcp":{"servers":{"render":{"type":"remote","url":"https://mcp.render.com/mcp","oauth":false,"disabled":true}}}}'
         run: |
           set +e
-          timeout -k 10s 600s mise exec opencode@2.6.6 -- opencode run --standalone --auto --archived --model minimax/MiniMax-M4 "
+          timeout -k 10s 1500s mise exec opencode@2.6.6 -- opencode run --standalone --auto --archived --model minimax/MiniMax-M4 "
             You are the coding agent of the repository $GITHUB_REPOSITORY, started by GitHub Actions.
             A trusted human commented on issue or pull request #$NUMBER. The comment is your task.
             Read AGENTS.md first. Read the discussion with gh issue view $NUMBER --comments.
