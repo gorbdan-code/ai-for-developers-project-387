@@ -5,6 +5,8 @@
   "ignorePatterns": [
     "**/openapi.json",
     "**/src/api/generated/**",
-    ".github/workflows/hexlet-check.yml"
+    ".github/workflows/hexlet-check.yml",
+    "CHANGELOG.md",
+    ".release-please-manifest.json"
   ]
 }
