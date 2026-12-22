@@ -78,7 +78,10 @@ jobs:
           # В файл попадают все текстовые части последнего сообщения: одна
           # последняя часть может оказаться короткой подписью и потерять
           # замечания. Строки, которые не являются JSON, отбрасываются.
-          jq -Rn '[inputs | fromjson? | select(.type == "text")] | reduce .[] as $event ({ id: null, text: [] }; if $event.part.messageID == .id then .text += [$event.part.text] else { id: $event.part.messageID, text: [$event.part.text] } end) | .text | join("\n")' \
+          # Флаг `-r` обязателен: без него jq печатает строку как JSON — в
+          # кавычках и с экранированными переносами, и комментарий ревью
+          # приходит одной строкой с экранированными переносами.
+          jq -rRn '[inputs | fromjson? | select(.type == "text")] | reduce .[] as $event ({ id: null, text: [] }; if $event.part.messageID == .id then .text += [$event.part.text] else { id: $event.part.messageID, text: [$event.part.text] } end) | .text | join("\n")' \
             "$RUNNER_TEMP/opencode-review.jsonl" > "$RUNNER_TEMP/opencode-review.md"
           test -s "$RUNNER_TEMP/opencode-review.md"
 
