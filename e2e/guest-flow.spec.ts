@@ -57,6 +57,19 @@ function timeLabel(startsAt: string): string {
   return startsAt.slice(11, 16);
 }
 
+// The scenario composes the expected interval itself from the slot start on the
+// wire and the duration the API returned for the type, so the assertion does not
+// repeat the interface implementation. The wire offset is always +03:00 and a
+// meeting never crosses midnight, so plain wall-clock arithmetic is enough.
+function intervalLabel(startsAt: string, durationMinutes: number): string {
+  const [hours, minutes] = startsAt.slice(11, 16).split(":").map(Number);
+  const startMinutes = hours * 60 + minutes;
+  const endMinutes = startMinutes + durationMinutes;
+  const clock = (totalMinutes: number) =>
+    `${String(Math.floor(totalMinutes / 60)).padStart(2, "0")}:${String(totalMinutes % 60).padStart(2, "0")}`;
+  return `${clock(startMinutes)}–${clock(endMinutes)}`;
+}
+
 // The scenario composes the expected words itself from the duration the API
 // returned, so the assertion does not repeat the interface implementation.
 function durationWords(durationMinutes: number): string {
@@ -173,15 +186,16 @@ test("guest books a meeting and sees slot conflict", async ({ page, request }) =
   await page.mouse.move(0, 0);
 
   // Step 5: booking result.
+  const expectedInterval = intervalLabel(firstSlot, typeA.durationMinutes);
   await expect(page.getByRole("heading", { name: "Вы записаны" })).toBeVisible();
   await expect(page.getByText("Тип встречи: Знакомство")).toBeVisible();
   await expect(
     page.getByText(`Длительность: ${durationWords(typeA.durationMinutes)}`, { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText(`Время: ${firstTime}`)).toBeVisible();
+  await expect(page.getByText(`Время: ${expectedInterval}`, { exact: true })).toBeVisible();
   await expect(page.getByText("Имя: Иван Петров")).toBeVisible();
   await expect(page.getByText("Email: ivan@example.com")).toBeVisible();
-  console.log(`[e2e] UI shows "Вы записаны" for ${firstTime} on ${day}`);
+  console.log(`[e2e] UI shows "Вы записаны" for ${firstTime} (${expectedInterval}) on ${day}`);
 
   const ownerMeetingsResponse = await request.get(`${apiUrl}/api/owner/meetings`);
   expect(ownerMeetingsResponse.status()).toBe(200);
