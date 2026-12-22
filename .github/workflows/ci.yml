@@ -1,10 +1,16 @@
 name: CI
 
 on:
+  # Ветка main проверяется по пушу, ветки PR — по событию pull_request. Так
+  # обязательные проверки появляются и на PR, ветку которых пушит бот:
+  # release-please пушит ветку релиза токеном GITHUB_TOKEN, события от него
+  # воркфлоу не запускают, а ручной запуск не связан с pull request и защитой
+  # ветки не учитывается.
   push:
-  # Ручной запуск нужен для веток, которые пушит бот: release-please пушит
-  # ветку релиза токеном GITHUB_TOKEN, а события от него воркфлоу не
-  # запускают, поэтому обязательные проверки на таком PR не появляются.
+    branches:
+      - main
+  pull_request:
+  # Ручной запуск остаётся для веток без pull request.
   workflow_dispatch:
 
 permissions:
@@ -19,6 +25,9 @@ jobs:
   # Имя задания уникально: в защите ветки main обязательные проверки
   # различаются по имени задания, а `check` есть и у pr-check.yml.
   ci-check:
+    # Код из чужого репозитория не выполняется на раннере: проверяются только
+    # ветки этого репозитория, как в pr-check.yml и opencode-review.yml.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -29,6 +38,9 @@ jobs:
         run: ./bin/dev check
 
   production-image:
+    # Код из чужого репозитория не выполняется на раннере: проверяются только
+    # ветки этого репозитория, как в pr-check.yml и opencode-review.yml.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
