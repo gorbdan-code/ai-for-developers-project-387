@@ -800,9 +800,12 @@ describe("BookingPage step 5: result", () => {
     },
   );
 
-  // The checks run without a time zone (UTC), so an implementation that used the
-  // local time of the device would show 07:00 for the Moscow instant 10:00.
+  // The run pins its time zone to UTC (vitest.config.ts), so an implementation
+  // that used the local time of the device would show 07:00 for the Moscow
+  // instant 10:00. The first assertion fails when that pin is lost, so the check
+  // cannot silently pass on a machine in Europe/Moscow.
   it("shows the Moscow interval regardless of the local time zone", async () => {
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe("UTC");
     const user = userEvent.setup();
     createMeetingMock.mockResolvedValue(ok(meetingResult));
     await openResultStep(user);

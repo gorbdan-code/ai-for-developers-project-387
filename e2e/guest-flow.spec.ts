@@ -166,6 +166,10 @@ test("guest books a meeting and sees slot conflict", async ({ page, request }) =
   await page.mouse.move(0, 0);
 
   // Step 5: booking result.
+  // The browser time zone is pinned to UTC (playwright.config.ts), so the
+  // interval assertion below fails in any environment for an implementation that
+  // computes the interval in the local time of the device.
+  expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe("UTC");
   const expectedInterval = intervalLabel(firstSlot, typeA.durationMinutes);
   await expect(page.getByRole("heading", { name: "Вы записаны" })).toBeVisible();
   await expect(page.getByText("Тип встречи: Знакомство")).toBeVisible();
