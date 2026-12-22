@@ -2,6 +2,10 @@ name: CI
 
 on:
   push:
+  # Ручной запуск нужен для веток, которые пушит бот: release-please пушит
+  # ветку релиза токеном GITHUB_TOKEN, а события от него воркфлоу не
+  # запускают, поэтому обязательные проверки на таком PR не появляются.
+  workflow_dispatch:
 
 permissions:
   contents: read
