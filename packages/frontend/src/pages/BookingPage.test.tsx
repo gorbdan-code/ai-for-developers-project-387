@@ -579,6 +579,7 @@ describe("BookingPage step 4: form", () => {
     expect(screen.getByText("Дата: 21 декабря 2026")).toBeInTheDocument();
     expect(screen.getByText("Время: 10:00")).toBeInTheDocument();
     expect(screen.queryByText(/Длительность/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/–/)).not.toBeInTheDocument();
   });
 
   it("blocks submit while the request is in flight and shows the result on success", async () => {
@@ -766,9 +767,47 @@ describe("BookingPage step 5: result", () => {
       "Тип встречи: Знакомство",
       "Длительность: 30 минут",
       "Дата: 21 декабря 2026",
-      "Время: 10:00",
+      "Время: 10:00–10:30",
       "Имя: Иван Петров",
       "Email: ivan@example.com",
     ]);
+  });
+
+  // The chosen card is «Знакомство» with 30 minutes at 10:00, so a response with
+  // another start and duration shows that the interval comes from the booking
+  // response and covers the hour rollover and the 18:00 schedule boundary.
+  const intervalCases: Array<[string, number, string]> = [
+    ["09:45", 30, "Время: 09:45–10:15"],
+    ["17:30", 30, "Время: 17:30–18:00"],
+    ["17:45", 15, "Время: 17:45–18:00"],
+    ["09:00", 540, "Время: 09:00–18:00"],
+  ];
+
+  it.each(intervalCases)(
+    "shows the interval for a booking response starting at %s lasting %i minutes",
+    async (time, minutes, expected) => {
+      const user = userEvent.setup();
+      createMeetingMock.mockResolvedValue(
+        ok({
+          ...meetingResult,
+          meetingType: { ...meetingTypes[0], durationMinutes: minutes },
+          startsAt: slotAt("2026-12-21", time),
+        }),
+      );
+      await openResultStep(user);
+
+      expect(screen.getByText(expected)).toBeInTheDocument();
+    },
+  );
+
+  // The checks run without a time zone (UTC), so an implementation that used the
+  // local time of the device would show 07:00 for the Moscow instant 10:00.
+  it("shows the Moscow interval regardless of the local time zone", async () => {
+    const user = userEvent.setup();
+    createMeetingMock.mockResolvedValue(ok(meetingResult));
+    await openResultStep(user);
+
+    expect(screen.getByText("Время: 10:00–10:30")).toBeInTheDocument();
+    expect(screen.queryByText(/07:00/)).not.toBeInTheDocument();
   });
 });
