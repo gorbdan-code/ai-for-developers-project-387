@@ -136,7 +136,10 @@ jobs:
             < /dev/null | tee "$RUNNER_TEMP/audit-dependencies.jsonl"
           # В файл попадают все текстовые части последнего сообщения: одна
           # последняя часть может оказаться короткой подписью и потерять отчёт.
-          jq -Rn '[inputs | fromjson? | select(.type == "text")] | reduce .[] as $event ({ id: null, text: [] }; if $event.part.messageID == .id then .text += [$event.part.text] else { id: $event.part.messageID, text: [$event.part.text] } end) | .text | join("\n")' \
+          # Флаг `-r` обязателен: без него jq печатает строку как JSON — в
+          # кавычках и с экранированными переносами, и отчёт уходит в артефакт
+          # и в тело issue одной строкой.
+          jq -rRn '[inputs | fromjson? | select(.type == "text")] | reduce .[] as $event ({ id: null, text: [] }; if $event.part.messageID == .id then .text += [$event.part.text] else { id: $event.part.messageID, text: [$event.part.text] } end) | .text | join("\n")' \
             "$RUNNER_TEMP/audit-dependencies.jsonl" > "$RUNNER_TEMP/audit-dependencies.md"
           test -s "$RUNNER_TEMP/audit-dependencies.md"
 
