@@ -17,5 +17,8 @@ mise.local.toml
 # Local page snapshots
 *.mhtml
 
+# Audit artifacts written into the working tree
+osv-audit/
+
 # OS noise
 .DS_Store
